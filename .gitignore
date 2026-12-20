@@ -1,6 +1,7 @@
 # Built by build.ps1
 bin/
 tests/out/
+obj/
 
 # Microsoft's files, fetched by get-netcf.ps1
 netcf/

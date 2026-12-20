@@ -12,8 +12,8 @@ in Part-DB by barcode and counts, adds or takes stock through the REST API.
 
 Build the program first (see [Build](#build)).
 
-1. Make a folder on a microSD card, for example `PartDbScanner`, and copy all three files from `bin` into it:
-   `PartDbScanner.exe`, `BouncyCastle.CF.dll` and `roots.pem`.
+1. Make a folder on a microSD card, for example `PartDbScanner`, and copy both files from `bin` into it:
+   `PartDbScanner.exe` and `roots.pem`.
 2. Next to it, create `settings.txt`, which saves typing the token on the device:
 
        url=https://parts.example.com
@@ -96,9 +96,10 @@ On Windows with the .NET Framework 3.5 feature turned on (Visual Studio is not n
 The first script is needed once. It downloads Microsoft's Compact Framework 3.5 into
 `netcf\`. The second builds `bin\` and runs the tests on the PC against a fake Part-DB.
 
-`lib\BouncyCastle.CF.dll` is BouncyCastle 1.9.0, built from its official source with the
-small patches in `lib\build-bc.ps1`. Its license is in `lib\BouncyCastle-License.html`.
+BouncyCastle is compiled into `PartDbScanner.exe`, so there is no DLL to install.
+`lib\bouncycastle-src.zip` is the official 1.9.0 source with the small patches in
+`lib\build-bc.ps1`. Its license is in `lib\BouncyCastle-License.html`.
 
 ## Status
 
-Tested on a PC only, not yet on a Dolphin or against a real Part-DB server.
+Tested on a PC only, not yet working on a Dolphin or tried against a real Part-DB server.

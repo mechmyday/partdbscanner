@@ -10,6 +10,7 @@ using Org.BouncyCastle.Security;
 using Org.BouncyCastle.Tls;
 using Org.BouncyCastle.Tls.Crypto.Impl.BC;
 using Org.BouncyCastle.X509;
+using Timeout = System.Threading.Timeout; // BouncyCastle has one too
 
 namespace PartDbScanner
 {

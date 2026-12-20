@@ -8,13 +8,22 @@ $bin = "$PSScriptRoot\bin"
 $test = "$PSScriptRoot\tests\out"
 New-Item -ItemType Directory -Force $bin, $test | Out-Null
 
-Copy-Item "$PSScriptRoot\lib\BouncyCastle.CF.dll", "$PSScriptRoot\lib\roots.pem" $bin -Force
+$bc = "$PSScriptRoot\obj\bc"
+if (Test-Path $bc) { Remove-Item $bc -Recurse -Force }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::ExtractToDirectory("$PSScriptRoot\lib\bouncycastle-src.zip", $bc)
+
+# Left by older builds, which had BouncyCastle in a file of its own
+foreach ($old in "$bin\BouncyCastle.CF.dll", "$test\BouncyCastle.CF.dll") { if (Test-Path $old) { Remove-Item $old } }
+Copy-Item "$PSScriptRoot\lib\roots.pem" $bin -Force
 $refs = @('mscorlib', 'System', 'System.Core', 'System.Drawing', 'System.Windows.Forms' | ForEach-Object { "/r:$ref\$_.dll" })
-$refs += "/r:$bin\BouncyCastle.CF.dll"
-& $csc35 /nologo /noconfig /nostdlib /target:winexe /optimize /warn:4 "/out:$bin\PartDbScanner.exe" $refs "$PSScriptRoot\src\*.cs"
+# BouncyCastle is compiled into the program, so that the device has no DLL to find.
+# Warnings about its code are left out.
+& $csc35 /nologo /noconfig /nostdlib /target:winexe /main:PartDbScanner.Program /optimize /warn:4 /define:NETCF_2_0 "/out:$bin\PartDbScanner.exe" $refs "$PSScriptRoot\src\*.cs" "/recurse:$bc\*.cs" |
+    Where-Object { $_ -notmatch '^(.*\\)?obj\\bc\\.*(: warning |Location of symbol)' }
 if ($LASTEXITCODE) { throw 'Device build failed' }
 
-Copy-Item "$bin\PartDbScanner.exe", "$bin\BouncyCastle.CF.dll" $test -Force
+Copy-Item "$bin\PartDbScanner.exe" $test -Force
 & $csc35 /nologo /noconfig /nostdlib "/out:$test\Tests.exe" $refs "/r:$bin\PartDbScanner.exe" "$PSScriptRoot\tests\Tests.cs"
 if ($LASTEXITCODE) { throw 'Test build failed' }
 & $csc4 /nologo "/out:$test\FakeServer.exe" "$PSScriptRoot\tests\FakeServer.cs"
