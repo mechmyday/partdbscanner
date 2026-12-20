@@ -1,0 +1,9 @@
+# Built by build.ps1
+bin/
+tests/out/
+
+# Microsoft's files, fetched by get-netcf.ps1
+netcf/
+
+# Holds the API token
+settings.txt

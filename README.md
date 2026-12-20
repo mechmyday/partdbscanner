@@ -1,0 +1,94 @@
+# Part-DB scanner for the Honeywell Dolphin 99EX
+
+A native Windows Mobile app (C#, .NET Compact Framework 3.5) that looks up parts
+in Part-DB by barcode and counts, adds or takes stock through the REST API.
+
+## Set up Part-DB
+
+1. Give your user the API permissions (Miscellaneous > API) and permission to edit parts.
+2. Create an API token with the **Edit** scope in your user settings.
+
+## Install on the Dolphin
+
+Build the program first (see [Build](#build)).
+
+1. Make a folder on a microSD card, for example `PartDbScanner`, and copy all three files from `bin` into it:
+   `PartDbScanner.exe`, `BouncyCastle.CF.dll` and `roots.pem`.
+2. Next to it, create `settings.txt`, which saves typing the token on the device:
+
+       url=https://parts.example.com
+       token=tcp_...
+
+   Use the address without `/api`. Include the port or subfolder if there is one.
+3. On the Dolphin, open the folder in File Explorer and start `PartDbScanner`.
+   If it says that a newer .NET Compact Framework is needed, copy over and run
+   `netcf\NETCFv35.wm.armv4i.cab` first.
+4. Set the correct date, time and time zone on the Dolphin. Certificates are refused if the date is wrong.
+5. Choose Menu > Test connection. It also shows how long the secure connection took to set up.
+
+The token is stored as plain text, so delete it in Part-DB if the device is lost.
+
+## Set up the scanner
+
+The app takes scans from ScanWedge, the Honeywell tool that types the barcode
+into the current field. In the ScanWedge settings:
+
+- turn ScanWedge on
+- add a carriage return (Enter) as the suffix
+- turn on QR Code and Data Matrix
+
+## Use
+
+| Scan | Shows |
+|---|---|
+| Part-DB lot label | that lot |
+| Part-DB part label | all lots of the part |
+| Part-DB location label | all lots stored there |
+| DigiKey, Mouser or LCSC label | parts with that part number, and fills in the quantity |
+| a lot's own barcode, an IPN or manufacturer part number | the matching lots |
+| typed text | parts whose name contains it |
+
+Enter the amount, then tap **Count** (set the amount), **Add** or **Take**.
+Enter never saves, so you can scan the next label from either field.
+
+## HTTPS
+
+Windows Mobile's own HTTPS is too old for current servers, so the app brings its own
+TLS 1.2 (BouncyCastle 1.9.0). It checks the server's certificate: the chain up to a
+root in `roots.pem`, the host name, and the dates.
+
+- `roots.pem` holds Let's Encrypt's roots, so certificate renewals need no change here.
+  If you change to another issuer, add its root certificate (PEM) to that file.
+- Use the server's name in the address, not its IP address. The Dolphin must be able
+  to resolve that name on your Wi-Fi.
+- The server must offer TLS 1.2. A server set to TLS 1.3 only will not work.
+- Revoked certificates are not detected.
+- BouncyCastle 1.x gets no more security fixes, so prefer to use this on your own network.
+
+`http://` addresses still work, but send the token unencrypted.
+
+## Limits
+
+- Part-DB's REST API has no add or withdraw call. The app reads the amount, then
+  writes the new one, so two people changing the same lot in the same second can
+  overwrite each other. Changes appear in Part-DB's log as edits with a
+  "Dolphin ..." comment, not as stock withdrawals.
+- It needs a connection; there is no offline queue.
+- It cannot create parts or lots.
+
+## Build
+
+On Windows with the .NET Framework 3.5 feature turned on (Visual Studio is not needed):
+
+    powershell -ExecutionPolicy Bypass -File get-netcf.ps1
+    powershell -ExecutionPolicy Bypass -File build.ps1
+
+The first script is needed once. It downloads Microsoft's Compact Framework 3.5 into
+`netcf\`. The second builds `bin\` and runs the tests on the PC against a fake Part-DB.
+
+`lib\BouncyCastle.CF.dll` is BouncyCastle 1.9.0, built from its official source with the
+small patches in `lib\build-bc.ps1`. Its license is in `lib\BouncyCastle-License.html`.
+
+## Status
+
+Tested on a PC only, not yet on a Dolphin or against a real Part-DB server.
