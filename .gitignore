@@ -7,3 +7,7 @@ netcf/
 
 # Holds the API token
 settings.txt
+
+# May show server names and stock
+log.txt
+log-old.txt

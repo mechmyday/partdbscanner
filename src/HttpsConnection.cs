@@ -84,6 +84,7 @@ namespace PartDbScanner
                 catch (Exception ex)
                 {
                     bool timedOut = _socket != null && _socket.TimedOut;
+                    Log.Error("https exchange, reused connection: " + reused + ", timeout: " + timedOut, ex);
                     Close();
                     // The server may have dropped an idle connection. Asking again is
                     // harmless for a GET; a write must never be repeated.
@@ -119,8 +120,9 @@ namespace PartDbScanner
             IPAddress address = Resolve();
             Socket s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
             try { s.Connect(new IPEndPoint(address, _port)); }
-            catch (SocketException)
+            catch (SocketException ex)
             {
+                Log.Error("connect to " + address + ":" + _port, ex);
                 s.Close();
                 throw new PartDbException("Cannot reach the server. Check Wi-Fi and the address.");
             }
@@ -133,12 +135,14 @@ namespace PartDbScanner
             catch (Exception ex)
             {
                 bool timedOut = _socket.TimedOut;
+                Log.Error("TLS handshake with " + address + ":" + _port + ", timeout: " + timedOut, ex);
                 Close();
                 if (client.Problem != null) throw new PartDbException(client.Problem);
                 throw new PartDbException(timedOut ? "No answer from the server (timeout)." : "No secure connection: " + ex.Message);
             }
             HandshakeMs = unchecked(Environment.TickCount - start);
             _tls = tls;
+            Log.Write("  TLS connected to " + address + ", cipher 0x" + client.Cipher.ToString("x4") + ", " + HandshakeMs + " ms");
         }
 
         private IPAddress Resolve()
@@ -150,7 +154,7 @@ namespace PartDbScanner
                 foreach (IPAddress a in Dns.GetHostEntry(_host).AddressList)
                     if (a.AddressFamily == AddressFamily.InterNetwork) return a;
             }
-            catch (SocketException) { }
+            catch (SocketException ex) { Log.Error("name lookup of " + _host, ex); }
             throw new PartDbException("Server name not found. Check Wi-Fi and the address.");
         }
 
@@ -167,6 +171,12 @@ namespace PartDbScanner
                 return CertificateCheck.DateProblem(leaf, DateTime.UtcNow);
             string problem = CertificateCheck.Problem(chain, _host, DateTime.UtcNow, _roots);
             if (problem == null) _trustedLeaf = encoded;
+            else
+            {
+                Log.Write("Certificate refused: " + problem + " It covers: " + CertificateCheck.Names(leaf));
+                foreach (X509Certificate c in chain)
+                    Log.Write("  sent: " + c.SubjectDN + " | issued by " + c.IssuerDN + " | " + c.NotBefore + " to " + c.NotAfter);
+            }
             return problem;
         }
 
@@ -174,6 +184,7 @@ namespace PartDbScanner
         {
             private readonly HttpsConnection _owner;
             public string Problem;
+            public int Cipher;
 
             public Client(HttpsConnection owner)
                 : base(new BcTlsCrypto(new SecureRandom()))
@@ -203,6 +214,12 @@ namespace PartDbScanner
                 ArrayList l = new ArrayList();
                 l.Add(new ServerName(NameType.host_name, Encoding.ASCII.GetBytes(_owner._host)));
                 return l;
+            }
+
+            public override void NotifySelectedCipherSuite(int selectedCipherSuite)
+            {
+                base.NotifySelectedCipherSuite(selectedCipherSuite);
+                Cipher = selectedCipherSuite;
             }
 
             public override TlsAuthentication GetAuthentication() { return this; }

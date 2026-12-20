@@ -67,6 +67,16 @@ root in `roots.pem`, the host name, and the dates.
 
 `http://` addresses still work, but send the token unencrypted.
 
+## If something goes wrong
+
+The app always writes `log.txt` next to the program (Menu > Where is the log?). It records
+scans, requests, replies and full error details, which makes it the best thing to send
+with a bug report. Repeat the problem, close the app, then copy the file from the card.
+
+- Your API token is never written to it. Your server's address, scanned codes and stock
+  changes are, so look through it before posting it publicly.
+- It stays small: past 256 KB it becomes `log-old.txt` and a new one starts.
+
 ## Limits
 
 - Part-DB's REST API has no add or withdraw call. The app reads the amount, then

@@ -14,6 +14,9 @@ namespace PartDbScanner
 
         public static string RootsFile { get { return Path.Combine(Folder, "roots.pem"); } }
 
+        public static string LogFile { get { return Path.Combine(Folder, "log.txt"); } }
+        public static string OldLogFile { get { return Path.Combine(Folder, "log-old.txt"); } }
+
         private static string FilePath { get { return Path.Combine(Folder, "settings.txt"); } }
 
         private static string Folder

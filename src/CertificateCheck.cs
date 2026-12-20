@@ -69,6 +69,15 @@ namespace PartDbScanner
             return d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
 
+        /// <summary>The DNS names in a certificate, for the log.</summary>
+        public static string Names(X509Certificate leaf)
+        {
+            string all = "";
+            ICollection names = leaf.GetSubjectAlternativeNames();
+            if (names != null) foreach (IList entry in names) all += entry[1] + " ";
+            return all.Length > 0 ? all : "no names";
+        }
+
         private static bool CoversHost(X509Certificate leaf, string host)
         {
             ICollection names = leaf.GetSubjectAlternativeNames();

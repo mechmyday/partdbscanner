@@ -64,6 +64,7 @@ namespace PartDbScanner
                 throw new PartDbException("The server address must start with http:// or https://");
             _api = u + "/api/";
             _token = token.Trim();
+            Log.Token = _token;
             Uri uri;
             try { uri = new Uri(_api); }
             catch (UriFormatException) { throw new PartDbException("The server address is not valid."); }
@@ -82,6 +83,8 @@ namespace PartDbScanner
         public LookupResult Lookup(string scan)
         {
             Barcode b = Barcode.Parse(scan);
+            Log.Write("Scan " + Log.Short(b.Raw) + " -> " + b.Kind + (b.Kind == BarcodeKind.Text ? "" : " " + b.Id)
+                + (b.IsVendor ? ", supplier label, part number " + b.Mpn : ""));
             switch (b.Kind)
             {
                 case BarcodeKind.Lot: return LookupLot(b.Id);
@@ -320,7 +323,11 @@ namespace PartDbScanner
         {
             bool write = method != "GET";
             byte[] data = body == null ? null : Encoding.UTF8.GetBytes(body);
+            Log.Write(method + " " + _api + path + (body == null ? "" : " " + body));
+            int start = Environment.TickCount;
             HttpReply r = _https != null ? FetchSecure(method, _api + path, data) : FetchPlain(method, _api + path, data);
+            Log.Write("  " + r.Status + ", " + r.Text.Length + " characters, " + unchecked(Environment.TickCount - start) + " ms"
+                + (r.Status >= 300 ? ": " + Log.Short(r.Text) : ""));
             if (r.Status >= 400) throw Refused(r, write);
             if (r.Status >= 300)
                 throw new PartDbException("The server redirects to " + r.Location + ". Put the final address in Settings.", r.Status, false);
@@ -328,6 +335,7 @@ namespace PartDbScanner
             try { return Json.Parse(r.Text); }
             catch (FormatException)
             {
+                Log.Write("  not JSON: " + Log.Short(r.Text));
                 throw new PartDbException("Unexpected answer from the server. Is this a Part-DB address?", 0, write);
             }
         }
@@ -372,6 +380,7 @@ namespace PartDbScanner
             }
             catch (WebException ex)
             {
+                Log.Error("http", ex);
                 switch (ex.Status)
                 {
                     case WebExceptionStatus.NameResolutionFailure:
@@ -382,8 +391,9 @@ namespace PartDbScanner
                         throw new PartDbException("No answer from the server (" + ex.Status + ").", 0, write);
                 }
             }
-            catch (IOException)
+            catch (IOException ex)
             {
+                Log.Error("http", ex);
                 throw new PartDbException("The connection broke off.", 0, write);
             }
         }

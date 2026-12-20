@@ -38,6 +38,8 @@ public static class Tests
         _ctl = "http://localhost:" + port["http"] + "/ctl?";
         _roots = Path.Combine(args[0], "test-roots.pem");
 
+        File.Delete(Settings.LogFile);
+        File.Delete(Settings.OldLogFile);
         Barcodes();
         JsonTests();
         Certificates(args[0]);
@@ -50,6 +52,7 @@ public static class Tests
         Api(https);
         Ctl("chunked=0");
         Secure(https, port);
+        LogTests();
         Console.WriteLine(_passed + " passed, " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
     }
@@ -227,6 +230,33 @@ public static class Tests
     {
         string m = Fails(server, delegate { Good("https://localhost:" + port[server] + "/sub").TestConnection(); }).Message;
         Check(server + ": " + m, m.IndexOf(reason) >= 0);
+    }
+
+    private static string ReadLog()
+    {
+        using (StreamReader r = new StreamReader(Settings.LogFile, Encoding.UTF8)) return r.ReadToEnd();
+    }
+
+    private static void LogTests()
+    {
+        string log = ReadLog();
+        foreach (string s in new string[] { "Scan L0001 -> Lot 1", "supplier label, part number NE555", "<1D>1PNE555", "PATCH ", "{\"amount\":15}",
+            "  404, ", "not JSON: <html>", "TLS connected", "Certificate refused", "It covers: other.test", "timeout: True", "socket error", "[ConnectFailure]" })
+            Check("log has " + s, log.IndexOf(s) >= 0);
+        Check("log has no authorization", log.IndexOf("Bearer") < 0);
+
+        File.Copy(Settings.LogFile, Path.Combine(Path.GetDirectoryName(Settings.LogFile), "sample-log.txt"), true);
+        Log.Token = "s3cret";
+        Log.Write("a s3cret b tcp_0123abc c");
+        log = ReadLog();
+        Check("token removed", log.IndexOf("a (token) b (token) c") > 0 && log.IndexOf("s3cret") < 0 && log.IndexOf("0123abc") < 0);
+
+        string line = new string('x', 50000);
+        for (int i = 0; i < 20; i++) Log.Write(line);
+        Check("log stays small", new FileInfo(Settings.LogFile).Length <= Log.MaxBytes + 51000 && new FileInfo(Settings.OldLogFile).Length <= Log.MaxBytes + 51000);
+
+        using (new FileStream(Settings.LogFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) Log.Write("locked");
+        Check("a locked log does no harm", true);
     }
 
     private static int Online(string roots, string host, bool expected)

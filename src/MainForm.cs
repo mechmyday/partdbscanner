@@ -70,6 +70,7 @@ namespace PartDbScanner
             _menu.Text = "Menu";
             AddMenu("Test connection", delegate { TestConnection(); });
             AddMenu("Settings", delegate { EditSettings(); });
+            AddMenu("Where is the log?", delegate { MessageBox.Show(Settings.LogFile, "Log file"); });
             AddMenu("Exit", delegate { Close(); });
             main.MenuItems.Add(_find);
             main.MenuItems.Add(_menu);
@@ -85,7 +86,11 @@ namespace PartDbScanner
             LayoutBottom();
             SizeColumns();
             try { _settings = Settings.Load(); }
-            catch (Exception ex) { MessageBox.Show("Cannot read settings.txt: " + ex.Message, Text); }
+            catch (Exception ex)
+            {
+                Log.Error("settings.txt", ex);
+                MessageBox.Show("Cannot read settings.txt: " + ex.Message, Text);
+            }
             Say(_settings.Complete ? "Scan a lot, part, location or supplier label." : "Open Menu > Settings first.", false);
             FocusOn(_scan);
         }
@@ -323,6 +328,8 @@ namespace PartDbScanner
                 _amount.Text = "";
                 text += "\nThe change MAY be saved. Scan again to check.";
             }
+            if (known != null) Log.Write("Shown: " + text);
+            else Log.Error("unexpected", error);
             Say(text, true);
         }
 
@@ -339,7 +346,13 @@ namespace PartDbScanner
         [MTAThread]
         public static void Main()
         {
-            Application.Run(new MainForm());
+            Log.Start();
+            try { Application.Run(new MainForm()); }
+            catch (Exception ex)
+            {
+                Log.Error("crash", ex);
+                MessageBox.Show("The program has to close. Details are in\n" + Settings.LogFile, "Part-DB");
+            }
         }
     }
 }
