@@ -2,6 +2,7 @@
 bin/
 tests/out/
 obj/
+tools/out/
 
 # Microsoft's files, fetched by get-netcf.ps1
 netcf/

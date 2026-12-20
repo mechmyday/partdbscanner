@@ -41,6 +41,7 @@ public static class Tests
         File.Delete(Settings.LogFile);
         File.Delete(Settings.OldLogFile);
         Barcodes();
+        QrTests();
         JsonTests();
         Certificates(args[0]);
         Console.WriteLine("http:");
@@ -96,6 +97,14 @@ public static class Tests
         b = Barcode.Parse("{pbn:X,on:Y,pc:C123,pm:RC0402,qty:500,mc:}");
         Check("lcsc", b.IsVendor && b.Mpn == "RC0402" && b.Quantity == 500m);
 
+        Settings s = Settings.FromSetupCode("PARTDB-SETUP https://parts.lan/sub tcp_abc123\r\n");
+        Check("setup code", s != null && s.Url == "https://parts.lan/sub" && s.Token == "tcp_abc123");
+        s = Settings.FromSetupCode("partdb-setup  http://10.0.0.5:8080   tok");
+        Check("setup code, lower case and extra spaces", s != null && s.Url == "http://10.0.0.5:8080" && s.Token == "tok");
+        foreach (string bad in new string[] { "PARTDB-SETUP https://x", "PARTDB-SETUP ftp://x t", "XPARTDB-SETUP https://x t",
+            "PARTDB-SETUP https://x t extra", "PARTDB-SETUP https://x\rt", "https://parts.lan/scan/lot/12", "" })
+            Check("not a setup code: " + bad, Settings.FromSetupCode(bad) == null);
+
         decimal d;
         Check("amount 1.5", Barcode.TryAmount("1.5", out d) && d == 1.5m);
         foreach (string bad in new string[] { "", "1,000", "-1", "1e3", "abc", "1.", "12345678901" })
@@ -106,6 +115,198 @@ public static class Tests
     {
         Barcode b = Barcode.Parse(code);
         Check(code.Trim() + " -> " + b.Kind + " " + b.Id, b.Kind == kind && b.Id == id);
+    }
+
+    // ---------------------------------------------------------------- QR codes (tools\QrCode.cs)
+
+    private static void QrTests()
+    {
+        // ISO/IEC 18004 Annex I: "01234567" as version 1-M
+        byte[] data = { 0x10, 0x20, 0x0C, 0x56, 0x61, 0x80, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11 };
+        Check("qr reed-solomon", Hex(PartDbSetup.QrCode.ReedSolomon(data, 10)) == "A524D4C1ED36C7872C55");
+
+        // The standard's tables for level M, and versions 7 to 10
+        string[] format = { "101010000010010", "101000100100101", "101111001111100", "101101101001011",
+            "100010111111001", "100000011001110", "100111110010111", "100101010100000" };
+        for (int m = 0; m < 8; m++) Check("qr format bits " + m, Bin(PartDbSetup.QrCode.FormatBits(m), 15) == format[m]);
+        string[] version = { "000111110010010100", "001000010110111100", "001001101010011001", "001010010011010011" };
+        for (int v = 7; v <= 10; v++) Check("qr version bits " + v, Bin(PartDbSetup.QrCode.VersionBits(v), 18) == version[v - 7]);
+
+        // Every length from 1 byte to the largest: read back with a reader of its own
+        string sample = "PARTDB-SETUP https://parts.example.com/sub tcp_0123456789abcdef é ";
+        bool[] seen = new bool[PartDbSetup.QrCode.MaxVersion + 1];
+        string failure = null;
+        StringBuilder text = new StringBuilder();
+        for (int len = 1; Encoding.UTF8.GetByteCount(text.ToString()) < 412; len++)
+        {
+            text.Append(sample[len % sample.Length]);
+            string t = text.ToString();
+            if (Encoding.UTF8.GetByteCount(t) > 412) break;
+            PartDbSetup.QrCode q = PartDbSetup.QrCode.Encode(t);
+            seen[q.Version] = true;
+            string back;
+            try { back = ReadQr(q, format); }
+            catch (Exception ex) { back = "(" + ex.Message + ")"; }
+            if (back != t && failure == null) failure = "length " + t.Length + ", version " + q.Version + ": " + back;
+        }
+        if (failure != null) Console.WriteLine("FAIL qr " + failure);
+        Check("qr read back", failure == null);
+        Check("qr all versions used", Array.IndexOf(seen, false, 1) < 0);
+        try { PartDbSetup.QrCode.Encode(new string('x', 413)); Check("qr too long should fail", false); }
+        catch (ArgumentException) { Check("qr too long", true); }
+    }
+
+    private static string Hex(byte[] b)
+    {
+        StringBuilder s = new StringBuilder();
+        foreach (byte x in b) s.Append(x.ToString("X2"));
+        return s.ToString();
+    }
+
+    private static string Bin(int value, int bits)
+    {
+        StringBuilder s = new StringBuilder();
+        for (int i = bits - 1; i >= 0; i--) s.Append(((value >> i) & 1) != 0 ? '1' : '0');
+        return s.ToString();
+    }
+
+    // Level M block layout: error correction codewords per block, then (blocks, data codewords) per group
+    private static readonly int[][] QrBlocks =
+    {
+        null, new int[] { 10, 1, 16 }, new int[] { 16, 1, 28 }, new int[] { 26, 1, 44 }, new int[] { 18, 2, 32 },
+        new int[] { 24, 2, 43 }, new int[] { 16, 4, 27 }, new int[] { 18, 4, 31 }, new int[] { 22, 2, 38, 2, 39 },
+        new int[] { 22, 3, 36, 2, 37 }, new int[] { 26, 4, 43, 1, 44 }, new int[] { 30, 1, 50, 4, 51 },
+        new int[] { 22, 6, 36, 2, 37 }, new int[] { 22, 8, 37, 1, 38 }, new int[] { 24, 4, 40, 5, 41 },
+        new int[] { 24, 5, 41, 5, 42 },
+    };
+
+    private static readonly int[][] QrAlign =
+    {
+        null, new int[0], new int[] { 6, 18 }, new int[] { 6, 22 }, new int[] { 6, 26 }, new int[] { 6, 30 },
+        new int[] { 6, 34 }, new int[] { 6, 22, 38 }, new int[] { 6, 24, 42 }, new int[] { 6, 26, 46 },
+        new int[] { 6, 28, 50 }, new int[] { 6, 30, 54 }, new int[] { 6, 32, 58 }, new int[] { 6, 34, 62 },
+        new int[] { 6, 26, 46, 66 }, new int[] { 6, 26, 48, 70 },
+    };
+
+    /// <summary>Decodes a code the way a scanner would, with its own layout rules. Throws if a part is wrong.</summary>
+    private static string ReadQr(PartDbSetup.QrCode q, string[] formatTable)
+    {
+        int n = q.Size, v = (n - 17) / 4;
+        if (v != q.Version) throw new Exception("size");
+        foreach (int[] c in new int[][] { new int[] { 0, 0 }, new int[] { n - 7, 0 }, new int[] { 0, n - 7 } })
+            for (int dy = 0; dy < 7; dy++)
+                for (int dx = 0; dx < 7; dx++)
+                    if (q.Dark(c[0] + dx, c[1] + dy) != (Math.Max(Math.Abs(dx - 3), Math.Abs(dy - 3)) != 2)) throw new Exception("finder");
+        for (int i = 8; i < n - 8; i++)
+            if (q.Dark(i, 6) != (i % 2 == 0) || q.Dark(6, i) != (i % 2 == 0)) throw new Exception("timing");
+        if (!q.Dark(8, n - 8)) throw new Exception("dark module");
+
+        // Format: bit 14 first. Copy 1 runs along row 8 from the left, then up column 8;
+        // copy 2 runs up column 8 from the bottom, then along row 8 to the right edge.
+        StringBuilder f1 = new StringBuilder(), f2 = new StringBuilder();
+        for (int x = 0; x <= 8; x++) if (x != 6) f1.Append(q.Dark(x, 8) ? '1' : '0');
+        for (int y = 7; y >= 0; y--) if (y != 6) f1.Append(q.Dark(8, y) ? '1' : '0');
+        for (int y = n - 1; y >= n - 7; y--) f2.Append(q.Dark(8, y) ? '1' : '0');
+        for (int x = n - 8; x < n; x++) f2.Append(q.Dark(x, 8) ? '1' : '0');
+        int mask = Array.IndexOf(formatTable, f1.ToString());
+        if (mask < 0 || f2.ToString() != f1.ToString()) throw new Exception("format " + f1 + " " + f2);
+
+        bool[,] fixedModule = new bool[n, n];
+        Mark(fixedModule, 0, 0, 9, 9);
+        Mark(fixedModule, n - 8, 0, 8, 9);
+        Mark(fixedModule, 0, n - 8, 9, 8);
+        int[] a = QrAlign[v];
+        foreach (int ay in a)
+            foreach (int ax in a)
+                if (!fixedModule[ay, ax]) Mark(fixedModule, ax - 2, ay - 2, 5, 5); // none where a finder is
+        Mark(fixedModule, 6, 0, 1, n);
+        Mark(fixedModule, 0, 6, n, 1);
+        if (v >= 7)
+        {
+            int bits = 0, bitsT = 0;
+            for (int i = 17; i >= 0; i--)
+            {
+                bits = (bits << 1) | (q.Dark(n - 11 + i % 3, i / 3) ? 1 : 0);
+                bitsT = (bitsT << 1) | (q.Dark(i / 3, n - 11 + i % 3) ? 1 : 0);
+            }
+            if (bits != bitsT || bits >> 12 != v) throw new Exception("version bits");
+            Mark(fixedModule, n - 11, 0, 3, 6);
+            Mark(fixedModule, 0, n - 11, 6, 3);
+        }
+
+        // Data: column pairs from the right, up and down in turn, skipping column 6
+        ArrayList bitList = new ArrayList();
+        int pair = 0;
+        for (int right = n - 1; right > 0; right -= 2, pair++)
+        {
+            if (right == 6) right--;
+            for (int k = 0; k < n; k++)
+            {
+                int row = pair % 2 == 0 ? n - 1 - k : k;
+                for (int col = right; col >= right - 1; col--)
+                    if (!fixedModule[row, col]) bitList.Add(q.Dark(col, row) ^ SpecMask(mask, row, col));
+            }
+        }
+        int[] layout = QrBlocks[v];
+        int blocks = layout[1] + (layout.Length > 3 ? layout[3] : 0);
+        int dataTotal = layout[1] * layout[2] + (layout.Length > 3 ? layout[3] * layout[4] : 0);
+        int total = dataTotal + blocks * layout[0];
+        if (bitList.Count / 8 != total) throw new Exception("module count " + bitList.Count + " for " + total + " codewords");
+        byte[] cw = new byte[total];
+        for (int i = 0; i < total * 8; i++) if ((bool)bitList[i]) cw[i / 8] |= (byte)(0x80 >> (i % 8));
+
+        byte[][] dataBlocks = new byte[blocks][];
+        for (int b = 0; b < blocks; b++) dataBlocks[b] = new byte[b < layout[1] ? layout[2] : layout[4]];
+        int pos = 0;
+        for (int i = 0; i < dataBlocks[blocks - 1].Length; i++)
+            for (int b = 0; b < blocks; b++) if (i < dataBlocks[b].Length) dataBlocks[b][i] = cw[pos++];
+        byte[][] ecBlocks = new byte[blocks][];
+        for (int b = 0; b < blocks; b++) ecBlocks[b] = new byte[layout[0]];
+        for (int i = 0; i < layout[0]; i++)
+            for (int b = 0; b < blocks; b++) ecBlocks[b][i] = cw[pos++];
+        byte[] all = new byte[dataTotal];
+        int at = 0;
+        for (int b = 0; b < blocks; b++)
+        {
+            if (Hex(PartDbSetup.QrCode.ReedSolomon(dataBlocks[b], layout[0])) != Hex(ecBlocks[b])) throw new Exception("error correction");
+            dataBlocks[b].CopyTo(all, at);
+            at += dataBlocks[b].Length;
+        }
+
+        int bit = 0;
+        if (Take(all, ref bit, 4) != 4) throw new Exception("mode");
+        int count = Take(all, ref bit, v < 10 ? 8 : 16);
+        byte[] text = new byte[count];
+        for (int i = 0; i < count; i++) text[i] = (byte)Take(all, ref bit, 8);
+        return Encoding.UTF8.GetString(text, 0, count);
+    }
+
+    private static void Mark(bool[,] m, int x, int y, int w, int h)
+    {
+        for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) m[j, i] = true;
+    }
+
+    // The standard writes masks with i = row, j = column
+    private static bool SpecMask(int mask, int i, int j)
+    {
+        switch (mask)
+        {
+            case 0: return (i + j) % 2 == 0;
+            case 1: return i % 2 == 0;
+            case 2: return j % 3 == 0;
+            case 3: return (i + j) % 3 == 0;
+            case 4: return (i / 2 + j / 3) % 2 == 0;
+            case 5: return (i * j) % 2 + (i * j) % 3 == 0;
+            case 6: return ((i * j) % 2 + (i * j) % 3) % 2 == 0;
+            default: return ((i + j) % 2 + (i * j) % 3) % 2 == 0;
+        }
+    }
+
+    private static int Take(byte[] data, ref int bit, int count)
+    {
+        int value = 0;
+        for (int i = 0; i < count; i++, bit++) value = (value << 1) | ((data[bit / 8] >> (7 - bit % 8)) & 1);
+        return value;
     }
 
     private static void JsonTests()

@@ -193,6 +193,16 @@ namespace PartDbScanner
         private void LookUp(string code)
         {
             if (_busy || code.Trim().Length == 0) return;
+            Settings setup = Settings.FromSetupCode(code);
+            if (setup != null) { UseSetupCode(setup); return; }
+            if (code.Trim().StartsWith(Settings.SetupPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                // Never look it up: that would send the token in it to the server
+                _scan.Text = "";
+                Log.Write("Unreadable setup code");
+                Say("This setup code is not valid. Make a new one.", true);
+                return;
+            }
             // Clear at once, so that a failed lookup cannot leave the old part selected
             _list.Items.Clear();
             _amount.Text = "";
@@ -271,6 +281,45 @@ namespace PartDbScanner
         private void TestConnection()
         {
             Run("Connecting...", delegate { return Client().TestConnection(); }, delegate(object o) { Say((string)o, false); });
+        }
+
+        /// <summary>
+        /// A setup code holds the address and token. Asked first, with No as the default,
+        /// because a stray Enter must not switch the scanner to someone else's server.
+        /// </summary>
+        private void UseSetupCode(Settings setup)
+        {
+            _scan.Text = ""; // the token should not stay on screen
+            Log.Write("Setup code scanned for " + setup.Url);
+            try { new PartDbClient(setup.Url, setup.Token, Settings.RootsFile); } // checks the address
+            catch (PartDbException ex)
+            {
+                Say("Setup code not used: " + ex.Message, true);
+                FocusOn(_scan);
+                return;
+            }
+            string replaces = _settings.Complete ? "\n\nThis replaces " + _settings.Url + " and its token." : "";
+            DialogResult answer = MessageBox.Show("Use this Part-DB server?\n\n" + setup.Url + replaces, "Setup code",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.Yes)
+            {
+                Log.Write("Setup code not used");
+                Say("Setup code not used.", false);
+                FocusOn(_scan);
+                return;
+            }
+            try { setup.Save(); }
+            catch (Exception ex)
+            {
+                Log.Error("settings.txt", ex);
+                Say("Could not save settings.txt: " + ex.Message, true);
+                FocusOn(_scan);
+                return;
+            }
+            Log.Write("Setup code saved");
+            _settings = setup;
+            _client = null;
+            TestConnection();
         }
 
         private void EditSettings()

@@ -20,7 +20,7 @@ namespace PartDbScanner
 
             // Docked controls stack in reverse order of adding
             Controls.Add(_token);
-            Controls.Add(Caption("API token (Edit scope). You can scan it:"));
+            Controls.Add(Caption("API token (Edit scope), or scan a setup code:"));
             Controls.Add(_url);
             Controls.Add(Caption("Part-DB address:"));
             _url.Dock = DockStyle.Top;
@@ -49,6 +49,13 @@ namespace PartDbScanner
 
         private void OnSave(object sender, EventArgs e)
         {
+            // A setup code scanned into either field fills in both
+            Settings code = Settings.FromSetupCode(_token.Text) ?? Settings.FromSetupCode(_url.Text);
+            if (code != null)
+            {
+                _url.Text = code.Url;
+                _token.Text = code.Token;
+            }
             try
             {
                 new PartDbClient(_url.Text, _token.Text, Settings.RootsFile); // validates the address

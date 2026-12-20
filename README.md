@@ -14,17 +14,32 @@ Build the program first (see [Build](#build)).
 
 1. Make a folder on a microSD card, for example `PartDbScanner`, and copy both files from `bin` into it:
    `PartDbScanner.exe` and `roots.pem`.
-2. Next to it, create `settings.txt`, which saves typing the token on the device:
-
-       url=https://parts.example.com
-       token=tcp_...
-
-   Use the address without `/api`. Include the port or subfolder if there is one.
-3. On the Dolphin, open the folder in File Explorer and start `PartDbScanner`.
+2. On the Dolphin, open the folder in File Explorer and start `PartDbScanner`.
    If it says that a newer .NET Compact Framework is needed, copy over and run
    `netcf\NETCFv35.wm.armv4i.cab` first.
-4. Set the correct date, time and time zone on the Dolphin. Certificates are refused if the date is wrong.
+3. Set the correct date, time and time zone on the Dolphin. Certificates are refused if the date is wrong.
+4. Give it the server address and token with a setup code (below), or with `settings.txt`.
 5. Choose Menu > Test connection. It also shows how long the secure connection took to set up.
+
+### Setup code
+
+`tools\out\SetupCode.exe` (made by `build.ps1`) runs on the PC. Enter the Part-DB address
+(without `/api`; include the port or subfolder if there is one) and paste the API token.
+It shows a QR code: scan it on the Dolphin's main screen and tap **Yes**. The app saves both
+and tests the connection. A setup code also works when scanned into a field of Settings.
+
+- The QR code holds the token: close the window afterwards, and do not print or photograph it.
+- SetupCode.exe saves nothing and sends nothing. Do not make setup codes on QR websites.
+- The code is one line, `PARTDB-SETUP <address> <token>`, so other QR makers would work too.
+
+### settings.txt
+
+Instead, create `settings.txt` next to the program on the PC, then copy it over:
+
+    url=https://parts.example.com
+    token=tcp_...
+
+Notepad may save it as `settings.txt.txt`; choose "All files" when saving. The app reads it when it starts.
 
 The token is stored as plain text, so delete it in Part-DB if the device is lost.
 

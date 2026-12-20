@@ -24,10 +24,15 @@ $refs = @('mscorlib', 'System', 'System.Core', 'System.Drawing', 'System.Windows
 if ($LASTEXITCODE) { throw 'Device build failed' }
 
 Copy-Item "$bin\PartDbScanner.exe" $test -Force
-& $csc35 /nologo /noconfig /nostdlib "/out:$test\Tests.exe" $refs "/r:$bin\PartDbScanner.exe" "$PSScriptRoot\tests\Tests.cs"
+& $csc35 /nologo /noconfig /nostdlib "/out:$test\Tests.exe" $refs "/r:$bin\PartDbScanner.exe" "$PSScriptRoot\tests\Tests.cs" "$PSScriptRoot\tools\QrCode.cs"
 if ($LASTEXITCODE) { throw 'Test build failed' }
 & $csc4 /nologo "/out:$test\FakeServer.exe" "$PSScriptRoot\tests\FakeServer.cs"
 if ($LASTEXITCODE) { throw 'Fake server build failed' }
+
+# For the PC: shows a setup code to scan with the Dolphin
+New-Item -ItemType Directory -Force "$PSScriptRoot\tools\out" | Out-Null
+& $csc4 /nologo /target:winexe /optimize "/out:$PSScriptRoot\tools\out\SetupCode.exe" "$PSScriptRoot\tools\SetupCode.cs" "$PSScriptRoot\tools\QrCode.cs"
+if ($LASTEXITCODE) { throw 'SetupCode build failed' }
 
 $certs = "$test\certs"
 New-Item -ItemType Directory -Force $certs | Out-Null
