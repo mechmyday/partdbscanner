@@ -88,6 +88,10 @@ namespace PartDbScanner
             _create.Click += delegate { AskNewPart(); };
             _menu.MenuItems.Add(_create);
             AddMenu("Test connection", delegate { TestConnection(); });
+            AddMenu("Refresh lists", delegate
+            {
+                Run("Loading categories and locations...", delegate { return Client().RefreshLists(); }, delegate(object o) { Say((string)o, false); });
+            });
             AddMenu("Settings", delegate { EditSettings(); });
             AddMenu("Where is the log?", delegate { MessageBox.Show(Settings.LogFile, "Log file"); });
             AddMenu("Exit", delegate { Close(); });
@@ -112,6 +116,8 @@ namespace PartDbScanner
             }
             Say(_settings.Complete ? "Scan a lot, part, location or supplier label." : "Open Menu > Settings first.", false);
             FocusOn(_scan);
+            try { if (_settings.Complete) Client().Prepare(); }
+            catch (PartDbException) { } // a wrong address, shown at the first scan
         }
 
         // ---------------------------------------------------------------- layout

@@ -18,6 +18,9 @@ namespace PartDbScanner
         public static string LogFile { get { return Path.Combine(Folder, "log.txt"); } }
         public static string OldLogFile { get { return Path.Combine(Folder, "log-old.txt"); } }
 
+        /// <param name="kind">as in the API, for example categories</param>
+        public static string ListFile(string kind) { return Path.Combine(Folder, "list-" + kind + ".txt"); }
+
         private static string FilePath { get { return Path.Combine(Folder, "settings.txt"); } }
 
         private static string Folder

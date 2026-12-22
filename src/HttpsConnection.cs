@@ -5,6 +5,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Org.BouncyCastle.Security;
 using Org.BouncyCastle.Tls;
@@ -28,8 +29,9 @@ namespace PartDbScanner
     /// </summary>
     public sealed class HttpsConnection
     {
-        // Short, because Apache drops an idle connection after 5 seconds
-        private const int MaxIdleMs = 3500;
+        // Short, because Apache drops an idle connection after 5 seconds unless it says otherwise
+        private const int DefaultIdleMs = 3500;
+        private const int LongestIdleMs = 30000;
         private const int MaxReply = 16 * 1024 * 1024;
 
         private readonly string _host;
@@ -37,14 +39,30 @@ namespace PartDbScanner
         private readonly string _rootsFile;
         private IList _roots;
         private byte[] _trustedLeaf; // passed the full check already
+        private X509Certificate _trustedCertificate; // the same one
+
+        // From the last handshake, whose certificate is _trustedLeaf. Kept in this object only,
+        // so it is never offered to another server, nor in another run.
+        private TlsSession _session;
 
         private GuardedStream _socket;
         private TlsClientProtocol _tls;
         private int _lastUse;
+        private DateTime _lastUseUtc; // TickCount stands still while the device sleeps
+        private int _maxIdleMs = DefaultIdleMs;
 
         public int TimeoutMs = 20000;
         /// <summary>Time the last TLS handshake took, including the certificate check.</summary>
         public int HandshakeMs;
+        /// <summary>True if the last handshake continued an earlier session, which saves its slow half.</summary>
+        public bool Resumed;
+
+        /// <summary>How long the server is expected to keep the connection without a request.</summary>
+        public int MaxIdleMs { get { return _maxIdleMs; } }
+
+        public delegate DateTime Clock();
+        /// <summary>For certificate dates. Only tests change it.</summary>
+        public Clock UtcNow = delegate { return DateTime.UtcNow; };
 
         public HttpsConnection(string host, int port, string rootsFile)
         {
@@ -53,13 +71,17 @@ namespace PartDbScanner
             _rootsFile = rootsFile;
         }
 
+        /// <summary>A new connection to the same server.</summary>
+        public HttpsConnection(HttpsConnection other) : this(other._host, other._port, other._rootsFile) { }
+
         /// <param name="headers">complete header lines, each ending in CR LF</param>
         public HttpReply Send(string method, string path, string headers, byte[] body)
         {
             StringBuilder h = new StringBuilder();
             h.Append(method).Append(' ').Append(path).Append(" HTTP/1.1\r\nHost: ").Append(_host);
             if (_port != 443) h.Append(':').Append(_port);
-            h.Append("\r\n").Append(headers);
+            // Apache tells how long it keeps an idle connection only if asked like this
+            h.Append("\r\nConnection: keep-alive\r\n").Append(headers);
             if (body != null) h.Append("Content-Length: ").Append(body.Length).Append("\r\n");
             h.Append("\r\n");
             byte[] head = Encoding.UTF8.GetBytes(h.ToString());
@@ -70,7 +92,7 @@ namespace PartDbScanner
             bool write = method != "GET";
             while (true)
             {
-                bool reused = _tls != null && unchecked(Environment.TickCount - _lastUse) < MaxIdleMs;
+                bool reused = _tls != null && StillOpen();
                 if (!reused) Open();
                 try
                 {
@@ -78,8 +100,9 @@ namespace PartDbScanner
                     _tls.Stream.Flush();
                     bool keep;
                     HttpReply reply = ReadReply(out keep);
-                    if (keep) _lastUse = Environment.TickCount;
-                    else Close();
+                    if (!keep) Close();
+                    _lastUse = Environment.TickCount;
+                    _lastUseUtc = DateTime.UtcNow;
                     return reply;
                 }
                 catch (Exception ex)
@@ -93,6 +116,21 @@ namespace PartDbScanner
                     throw new PartDbException(timedOut ? "No answer from the server (timeout)." : "The connection broke off (" + ex.Message + ").", 0, write);
                 }
             }
+        }
+
+        private bool StillOpen()
+        {
+            double ms = (DateTime.UtcNow - _lastUseUtc).TotalMilliseconds;
+            // The device's clock may count whole seconds only
+            return unchecked(Environment.TickCount - _lastUse) < _maxIdleMs && ms > -1000 && ms < _maxIdleMs + 1000;
+        }
+
+        /// <summary>Connects without asking for anything, so that a later request need not wait for it.</summary>
+        public void Connect()
+        {
+            Open();
+            _lastUse = Environment.TickCount;
+            _lastUseUtc = DateTime.UtcNow;
         }
 
         public void Close()
@@ -119,6 +157,18 @@ namespace PartDbScanner
             }
 
             IPAddress address = Resolve();
+            TlsSession session = _session;
+            _session = null; // set again after success
+            // An expired certificate gets a full handshake, which refuses it and says why
+            if (session != null && CertificateCheck.DateProblem(_trustedCertificate, UtcNow()) != null) session = null;
+            // Nothing was asked yet, so if a server stumbles over the old session, start afresh
+            if (!Handshake(address, session)) Handshake(address, null);
+        }
+
+        /// <param name="session">an earlier session to continue, or null</param>
+        /// <returns>false if it failed and may work without the session</returns>
+        private bool Handshake(IPAddress address, TlsSession session)
+        {
             Socket s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
             try { s.Connect(new IPEndPoint(address, _port)); }
             catch (SocketException ex)
@@ -130,7 +180,7 @@ namespace PartDbScanner
 
             _socket = new GuardedStream(s, TimeoutMs);
             TlsClientProtocol tls = new TlsClientProtocol(_socket);
-            Client client = new Client(this);
+            Client client = new Client(this, session);
             int start = Environment.TickCount;
             try { tls.Connect(client); }
             catch (Exception ex)
@@ -139,11 +189,23 @@ namespace PartDbScanner
                 Log.Error("TLS handshake with " + address + ":" + _port + ", timeout: " + timedOut, ex);
                 Close();
                 if (client.Problem != null) throw new PartDbException(client.Problem);
+                if (session != null && !timedOut) return false;
                 throw new PartDbException(timedOut ? "No answer from the server (timeout)." : "No secure connection: " + ex.Message);
             }
             HandshakeMs = unchecked(Environment.TickCount - start);
+            // BouncyCastle hands back the very session that was offered if the server continued it
+            Resumed = session != null && client.Session == session;
+            if (!Resumed && !client.Checked)
+            {
+                Close();
+                throw new PartDbException("The server sent no certificate.");
+            }
+            _session = client.Session;
             _tls = tls;
-            Log.Write("  TLS connected to " + address + ", cipher 0x" + client.Cipher.ToString("x4") + ", " + HandshakeMs + " ms");
+            _maxIdleMs = DefaultIdleMs;
+            Log.Write("  TLS connected to " + address + ", cipher 0x" + client.Cipher.ToString("x4") + ", " + HandshakeMs + " ms"
+                + (Resumed ? ", session resumed" : ""));
+            return true;
         }
 
         private IPAddress Resolve()
@@ -169,9 +231,13 @@ namespace PartDbScanner
 
             // Checking a chain is slow on the device, so do it once per certificate
             if (_trustedLeaf != null && Org.BouncyCastle.Utilities.Arrays.AreEqual(_trustedLeaf, encoded))
-                return CertificateCheck.DateProblem(leaf, DateTime.UtcNow);
-            string problem = CertificateCheck.Problem(chain, _host, DateTime.UtcNow, _roots);
-            if (problem == null) _trustedLeaf = encoded;
+                return CertificateCheck.DateProblem(leaf, UtcNow());
+            string problem = CertificateCheck.Problem(chain, _host, UtcNow(), _roots);
+            if (problem == null)
+            {
+                _trustedLeaf = encoded;
+                _trustedCertificate = leaf;
+            }
             else
             {
                 Log.Write("Certificate refused: " + problem + " It covers: " + CertificateCheck.Names(leaf));
@@ -184,14 +250,22 @@ namespace PartDbScanner
         private sealed class Client : DefaultTlsClient, TlsAuthentication
         {
             private readonly HttpsConnection _owner;
+            private readonly TlsSession _resume;
             public string Problem;
+            public bool Checked; // a certificate was sent and passed
             public int Cipher;
 
-            public Client(HttpsConnection owner)
+            public Client(HttpsConnection owner, TlsSession resume)
                 : base(new BcTlsCrypto(new SecureRandom()))
             {
                 _owner = owner;
+                _resume = resume;
             }
+
+            public override TlsSession GetSessionToResume() { return _resume; }
+
+            /// <summary>Null if the server gave no session to continue later.</summary>
+            public TlsSession Session { get { return m_context.ResumableSession; } }
 
             protected override ProtocolVersion[] GetSupportedVersions()
             {
@@ -233,6 +307,7 @@ namespace PartDbScanner
                 Problem = "The server's certificate could not be checked.";
                 Problem = _owner.CheckCertificate(cert == null ? null : cert.Certificate);
                 if (Problem != null) throw new TlsFatalAlert(AlertDescription.bad_certificate);
+                Checked = true;
             }
         }
 
@@ -263,6 +338,7 @@ namespace PartDbScanner
                         case "content-length": length = int.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture); break;
                         case "transfer-encoding": chunked = value.ToLower(CultureInfo.InvariantCulture) == "chunked"; break;
                         case "connection": if (value.ToLower(CultureInfo.InvariantCulture) == "close") keep = false; break;
+                        case "keep-alive": ReadIdleTime(value); break;
                         case "location": reply.Location = value; break;
                         case "date": reply.Date = value; break;
                     }
@@ -293,6 +369,14 @@ namespace PartDbScanner
             }
             reply.Text = Encoding.UTF8.GetString(body.GetBuffer(), 0, (int)body.Length);
             return reply;
+        }
+
+        /// <summary>"timeout=5, max=100": how long the server keeps an idle connection.</summary>
+        private void ReadIdleTime(string value)
+        {
+            Match m = Regex.Match(value, @"\btimeout=(\d{1,6})\b", RegexOptions.IgnoreCase);
+            // Stay below it, as the next request needs time to arrive
+            if (m.Success) _maxIdleMs = Math.Min(LongestIdleMs, int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) * 1000 - 1500);
         }
 
         private string ReadLine()

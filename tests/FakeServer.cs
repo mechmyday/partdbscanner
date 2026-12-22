@@ -25,10 +25,15 @@ public static class FakeServer
     private static string _last = "";
     private static string _created = ""; // a part made with POST, as JSON
     private static int _connections, _requests;
+    private static string _next = "";    // drop, stall: what happens to the next TLS connection, before its handshake
+    private static string _cert = "";    // served by "https" instead of its own certificate
+    private static string _keep = "";    // seconds to announce in a Keep-Alive header
+    private static bool _short;          // lists have fewer entries than they claim
+    private static Dictionary<string, X509Certificate2> _certs;
 
     public static void Main(string[] a)
     {
-        Dictionary<string, X509Certificate2> certs = MakeCertificates(a[0]);
+        Dictionary<string, X509Certificate2> certs = _certs = MakeCertificates(a[0]);
         Listen("http", null, SslProtocols.None);
         Listen("https", certs["good"], SslProtocols.Tls12);
         Listen("wronghost", certs["wronghost"], SslProtocols.Tls12);
@@ -117,6 +122,7 @@ public static class FakeServer
         // Windows sends no intermediates that are not installed, so servers use leaves issued by the root
         Dictionary<string, X509Certificate2> d = new Dictionary<string, X509Certificate2>();
         d["good"] = Usable(Issue("leaf", "localhost", false, root, -1, 30, Server, false));
+        d["renewed"] = Usable(Issue("leaf", "localhost", false, root, -1, 60, Server, false));
         d["wronghost"] = Usable(wrong);
         d["expired"] = Usable(expired);
         d["untrusted"] = Usable(Issue("leaf", "localhost", false, other, -1, 30, Server, false));
@@ -148,7 +154,7 @@ public static class FakeServer
             while (true)
             {
                 TcpClient c = l.AcceptTcpClient();
-                Thread h = new Thread(delegate() { Connection(c, cert, version); });
+                Thread h = new Thread(delegate() { Connection(c, name, cert, version); });
                 h.IsBackground = true;
                 h.Start();
             }
@@ -157,7 +163,7 @@ public static class FakeServer
         t.Start();
     }
 
-    private static void Connection(TcpClient c, X509Certificate2 cert, SslProtocols version)
+    private static void Connection(TcpClient c, string name, X509Certificate2 cert, SslProtocols version)
     {
         try
         {
@@ -166,6 +172,15 @@ public static class FakeServer
                 Stream s = c.GetStream();
                 if (cert != null)
                 {
+                    string next;
+                    lock (Sync)
+                    {
+                        next = _next;
+                        _next = "";
+                        if (name == "https" && _cert.Length > 0) cert = _certs[_cert];
+                    }
+                    if (next == "drop") return;
+                    if (next == "stall") Thread.Sleep(Timeout.Infinite);
                     SslStream tls = new SslStream(s);
                     tls.AuthenticateAsServer(cert, false, version, false);
                     s = tls;
@@ -229,6 +244,9 @@ public static class FakeServer
         StringBuilder head = new StringBuilder("HTTP/1.1 " + status + " X\r\nContent-Type: application/ld+json\r\nDate: " + DateTime.UtcNow.ToString("r") + "\r\n");
         if (location != null) head.Append("Location: " + location + "\r\n");
         if (close) head.Append("Connection: close\r\n");
+        // Like Apache, which sends it only to clients that ask
+        else if (_keep.Length > 0 && h.ContainsKey("Connection") && h["Connection"].ToLower() == "keep-alive")
+            head.Append("Keep-Alive: timeout=" + _keep + ", max=100\r\nConnection: Keep-Alive\r\n");
         MemoryStream m = new MemoryStream();
         if (chunked)
         {
@@ -269,9 +287,13 @@ public static class FakeServer
                 case "chunked": _chunked = v == "1"; break;
                 case "fault": _fault = v; break;
                 case "created": _created = v; break;
+                case "next": _next = v; break;
+                case "cert": _cert = v; break;
+                case "keep": _keep = v; break;
+                case "short": _short = v == "1"; break;
             }
         }
-        return "{\"amount\":" + Num(_amount) + ",\"connections\":" + _connections + ",\"requests\":" + _requests
+        return "{\"amount\":" + Num(_amount) + ",\"connections\":" + _connections + ",\"requests\":" + _requests + ",\"next\":\"" + _next + "\""
             + ",\"last\":\"" + _last.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}";
     }
 
@@ -323,7 +345,7 @@ public static class FakeServer
         List<string> items = new List<string>();
         for (int i = (int.Parse(query["page"]) - 1) * 2; i < names.Length && items.Count < 2; i++)
             items.Add("{\"@id\":\"/sub/api/" + kind + "/" + (6 + i) + "\",\"id\":" + (6 + i) + ",\"name\":\"" + names[i] + "\",\"full_path\":\"Top \u2192 " + names[i] + "\"}");
-        return "{\"hydra:totalItems\":" + names.Length + ",\"hydra:member\":[" + string.Join(",", items.ToArray()) + "]}";
+        return "{\"hydra:totalItems\":" + (names.Length + (_short ? 1 : 0)) + ",\"hydra:member\":[" + string.Join(",", items.ToArray()) + "]}";
     }
 
     private static string Field(string body, string name)

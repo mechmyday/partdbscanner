@@ -81,6 +81,9 @@ a location (or scan a location label), check the amount, then tap **Create**. Th
 part number from the label and one lot; add the rest, such as its description, in Part-DB.
 This needs permission to create parts.
 
+The lists of categories and locations are kept on the Dolphin for a day (see
+[What is kept](#what-is-kept-on-the-dolphin)). If a new one is missing, choose **Menu > Refresh lists**.
+
 Enter the amount, then tap **Count** (set the amount), **Add** or **Take**.
 Enter never saves, so you can scan the next label from either field.
 
@@ -96,9 +99,27 @@ root in `roots.pem`, the host name, and the dates.
   to resolve that name on your Wi-Fi.
 - The server must offer TLS 1.2. A server set to TLS 1.3 only will not work.
 - Revoked certificates are not detected.
+- To connect faster, later connections continue the TLS session of an earlier one if the server
+  allows it (Apache needs `SSLSessionCache` for that). This only happens with a server whose
+  certificate was fully checked since the app started, and never after that certificate expires.
+  `log.txt` then says "session resumed".
+- An open connection is used again for 3.5 seconds, or for a little less than the server's
+  keep-alive time if it announces one, up to 30 seconds. Raising Apache's `KeepAliveTimeout`
+  from 5 to 30 saves many new connections.
 - BouncyCastle 1.x gets no more security fixes, so prefer to use this on your own network.
 
 `http://` addresses still work, but send the token unencrypted.
+
+## What is kept on the Dolphin
+
+- `list-categories.txt` and `list-storage_locations.txt`, next to the program, hold the choices for
+  Create part, so that it opens without waiting. They are loaded again after 24 hours, with
+  **Menu > Refresh lists**, when you look up a location that is not in them, and when Part-DB
+  refuses to create a part. They belong to one server address, do not contain the token, and can be deleted.
+- Stock is never kept: every scan, Count, Add and Take reads the current amount from the server.
+- The TLS session is kept in memory only, until the app closes.
+
+At start the app connects once in the background, without sending the token, to make the first scan faster.
 
 ## If something goes wrong
 
