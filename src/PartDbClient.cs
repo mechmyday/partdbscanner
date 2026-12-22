@@ -24,6 +24,35 @@ namespace PartDbScanner
         public PartDbException(string message) : this(message, 0, false) { }
     }
 
+    /// <summary>A supplier label was read, but Part-DB does not have its part.</summary>
+    public sealed class PartNotFoundException : PartDbException
+    {
+        public readonly Barcode Label;
+
+        public PartNotFoundException(string message, Barcode label) : base(message) { Label = label; }
+    }
+
+    /// <summary>A category or storage location to choose from.</summary>
+    public sealed class Choice
+    {
+        public int Id;
+        public string Iri = ""; // as the server gave it, because it includes a subfolder
+        public string Name = "";
+
+        public override string ToString() { return Name; }
+    }
+
+    /// <summary>What to create: a part and its first lot.</summary>
+    public sealed class NewPart
+    {
+        public Barcode Label;
+        public Choice Category;
+        public Choice Location; // null for none
+        public decimal Amount;
+
+        public static string NameFor(Barcode label) { return label.Mpn.Length > 0 ? label.Mpn : label.CustomerPart; }
+    }
+
     /// <summary>One line on screen: a lot, or a part that has no lot (LotId 0).</summary>
     public sealed class StockRow
     {
@@ -162,6 +191,7 @@ namespace PartDbScanner
                 }
                 if (r.Rows.Count > 0) return Titled(r, "Name contains " + text + Truncated(list));
             }
+            if (b.IsVendor && text.Length > 0) throw new PartNotFoundException("Not found in Part-DB: " + text, b);
             throw new PartDbException("Not found in Part-DB: " + (text.Length > 0 ? text : "unreadable label"));
         }
 
@@ -284,6 +314,64 @@ namespace PartDbScanner
             return now;
         }
 
+        // ---------------------------------------------------------------- new parts
+
+        public List<Choice> Categories() { return Choices("categories"); }
+
+        public List<Choice> Locations() { return Choices("storage_locations"); }
+
+        private List<Choice> Choices(string kind)
+        {
+            List<Choice> all = new List<Choice>();
+            for (int page = 1; page <= 100; page++)
+            {
+                object list = Send("GET", kind + "?itemsPerPage=" + PageSize + "&page=" + page, null);
+                List<object> members = Members(list);
+                foreach (object o in members)
+                {
+                    Choice c = new Choice();
+                    c.Id = IdOf(o);
+                    c.Iri = Json.Str(o, "@id");
+                    c.Name = LocationName(o);
+                    if (c.Iri.Length > 0) all.Add(c);
+                }
+                // The server may allow fewer per page than asked for
+                if (members.Count == 0 || all.Count >= Total(list)) break;
+            }
+            all.Sort(delegate(Choice a, Choice b) { return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
+            return all;
+        }
+
+        /// <summary>
+        /// Creates a part with its first lot in one request, so that neither can be saved without the other.
+        /// </summary>
+        public LookupResult CreatePart(NewPart p)
+        {
+            string name = NewPart.NameFor(p.Label);
+            if (name.Length == 0) throw new PartDbException("The label has no part number.");
+            if (p.Category == null) throw new PartDbException("Choose a category.");
+
+            // It may exist by now, for example if the answer to a first try was lost
+            LookupResult there = new LookupResult();
+            if (FindExact(there, "manufacturer_product_number", p.Label.Mpn) || FindExact(there, "name", name))
+                throw new PartDbException("Not created: " + name + " is in Part-DB now. Scan the label again.");
+
+            string body = "{\"name\":" + Json.Quote(name) + ",\"category\":" + Json.Quote(p.Category.Iri)
+                + ",\"manufacturer_product_number\":" + Json.Quote(p.Label.Mpn);
+            if (p.Label.CustomerPart.Length > 0 && p.Label.CustomerPart != name)
+                body += ",\"comment\":" + Json.Quote("Supplier label: " + p.Label.CustomerPart);
+            body += ",\"partLots\":[{\"amount\":" + Barcode.Format(p.Amount)
+                + (p.Location == null ? "" : ",\"storage_location\":" + Json.Quote(p.Location.Iri)) + "}]}";
+
+            object part = Send("POST", "parts?_comment=" + Esc("Dolphin create part"), body);
+            LookupResult r = new LookupResult();
+            r.Title = Json.Str(part, "name");
+            AddRows(r, part, 0);
+            if (r.Rows.Count != 1 || r.Rows[0].LotId == 0 || r.Rows[0].Amount != p.Amount)
+                throw new PartDbException("Part created, but check its amount: Part-DB did not confirm " + Barcode.Format(p.Amount) + ". Scan the label again.");
+            return r;
+        }
+
         // ---------------------------------------------------------------- JSON helpers
 
         private static List<object> Members(object list)
@@ -344,8 +432,13 @@ namespace PartDbScanner
         {
             _https.TimeoutMs = TimeoutMs;
             string headers = "Accept: application/ld+json\r\nUser-Agent: PartDbScanner\r\nAuthorization: Bearer " + _token + "\r\n";
-            if (data != null) headers += "Content-Type: application/merge-patch+json\r\n";
+            if (data != null) headers += "Content-Type: " + BodyType(method) + "\r\n";
             return _https.Send(method, url.Substring(url.IndexOf('/', "https://".Length)), headers, data);
+        }
+
+        private static string BodyType(string method)
+        {
+            return method == "PATCH" ? "application/merge-patch+json" : "application/ld+json";
         }
 
         private HttpReply FetchPlain(string method, string url, byte[] data)
@@ -366,7 +459,7 @@ namespace PartDbScanner
                 req.AllowAutoRedirect = false;
                 if (data != null)
                 {
-                    req.ContentType = "application/merge-patch+json";
+                    req.ContentType = BodyType(method);
                     req.ContentLength = data.Length;
                     using (Stream s = req.GetRequestStream()) s.Write(data, 0, data.Length);
                 }

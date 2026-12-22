@@ -15,6 +15,7 @@ namespace PartDbScanner
         {
             _settings = settings;
             Text = "Settings";
+            ControlBox = false; // Windows Mobile's OK in the corner would close it without saving
             _url.Text = settings.Url.Length > 0 ? settings.Url : "https://";
             _token.Text = settings.Token;
 

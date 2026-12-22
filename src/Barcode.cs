@@ -42,6 +42,10 @@ namespace PartDbScanner
         public static Barcode Parse(string input)
         {
             string s = input.Replace('\u241D', GS).Replace('\u241E', RS).Replace('\u2404', EOT).Trim(' ', '\t', '\r', '\n');
+            // ScanWedge cannot type control characters. Its key table (see README) sends
+            // these instead. Only the exact label header makes them separators.
+            if (Regex.IsMatch(s, @"^>?\[\)>~?06\|"))
+                s = s.Replace('|', GS).Replace('~', RS).Replace('^', EOT);
             Barcode b = new Barcode();
             b.Raw = s;
 

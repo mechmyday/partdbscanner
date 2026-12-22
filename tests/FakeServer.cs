@@ -23,6 +23,7 @@ public static class FakeServer
     private static bool _unknown, _integerOnly, _chunked;
     private static string _fault = "";   // save-and-drop, hang, drop-after-reply
     private static string _last = "";
+    private static string _created = ""; // a part made with POST, as JSON
     private static int _connections, _requests;
 
     public static void Main(string[] a)
@@ -213,12 +214,14 @@ public static class FakeServer
                 _last = first[0] + " " + first[1] + " " + type + " " + Encoding.UTF8.GetString(body);
                 string auth;
                 h.TryGetValue("Authorization", out auth);
-                text = Reply(first[0], first[1], auth, Encoding.UTF8.GetString(body), out status, out location);
+                text = first[0] == "POST" && type != "application/ld+json" ? "{\"detail\":\"wrong Content-Type\"}"
+                    : Reply(first[0], first[1], auth, Encoding.UTF8.GetString(body), out status, out location);
+                if (text.Contains("wrong Content-Type")) status = 415;
             }
             fault = first[1].StartsWith("/ctl?") ? "" : _fault;
             chunked = _chunked;
         }
-        if (fault == "save-and-drop" && first[0] == "PATCH") return false;
+        if (fault == "save-and-drop" && first[0] != "GET") return false;
         if (fault == "hang") { Thread.Sleep(Timeout.Infinite); }
 
         bool close = h.ContainsKey("Connection") && h["Connection"].ToLower() == "close";
@@ -265,6 +268,7 @@ public static class FakeServer
                 case "integer": _integerOnly = v == "1"; break;
                 case "chunked": _chunked = v == "1"; break;
                 case "fault": _fault = v; break;
+                case "created": _created = v; break;
             }
         }
         return "{\"amount\":" + Num(_amount) + ",\"connections\":" + _connections + ",\"requests\":" + _requests
@@ -295,18 +299,50 @@ public static class FakeServer
             if (body.Contains("\"instock_unknown\":false")) _unknown = false;
             return Lot(1, true);
         }
+        if (method == "POST" && path == "/api/parts") return Create(body, out status);
         switch (path)
         {
+            case "/api/categories": return Page(query, "categories", "Resistors", "ICs", "Connectors");
+            case "/api/storage_locations": return Page(query, "storage_locations", "Shelf A", "Full box");
             case "/api/part_lots/1": return Lot(1, true);
             case "/api/parts/1": return Part(1);
             case "/api/storage_locations/7": return "{\"id\":7,\"name\":\"Shelf A\"}";
             case "/api/part_lots": return query["user_barcode"].StartsWith("my") ? List(Lot(1, true)) : List();
             case "/api/parts":
+                if (_created.Length > 0) return List(Part(1), Part(2), _created);
                 if (!query.ContainsKey("name")) return List(Part(1), Part(2)); // like a server that ignores the filter
                 return query["name"].ToLower() == "%lm%" ? List(Part(2)) : List();
         }
         status = 404;
         return "{\"detail\":\"Not Found\"}";
+    }
+
+    /// <summary>Two per page, although the client asks for more. IDs start at 6.</summary>
+    private static string Page(Dictionary<string, string> query, string kind, params string[] names)
+    {
+        List<string> items = new List<string>();
+        for (int i = (int.Parse(query["page"]) - 1) * 2; i < names.Length && items.Count < 2; i++)
+            items.Add("{\"@id\":\"/sub/api/" + kind + "/" + (6 + i) + "\",\"id\":" + (6 + i) + ",\"name\":\"" + names[i] + "\",\"full_path\":\"Top \u2192 " + names[i] + "\"}");
+        return "{\"hydra:totalItems\":" + names.Length + ",\"hydra:member\":[" + string.Join(",", items.ToArray()) + "]}";
+    }
+
+    private static string Field(string body, string name)
+    {
+        System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(body, "\"" + name + "\":(\"[^\"]*\"|[0-9.]+)");
+        return m.Success ? m.Groups[1].Value : "null";
+    }
+
+    private static string Create(string body, out int status)
+    {
+        status = 422;
+        if (Field(body, "category") == "null") return "{\"detail\":\"category: missing\"}";
+        if (Field(body, "storage_location").Contains("/7")) return "{\"detail\":\"The storage location was marked as full.\"}";
+        status = 201;
+        decimal amount = decimal.Parse(Field(body, "amount"), CultureInfo.InvariantCulture);
+        _created = "{\"id\":3,\"name\":" + Field(body, "name") + ",\"ipn\":null,\"manufacturer_product_number\":" + Field(body, "manufacturer_product_number")
+            + ",\"partLots\":[{\"@id\":\"/sub/api/part_lots/3\",\"id\":3,\"description\":\"\",\"amount\":" + Num(_integerOnly ? Math.Round(amount) : amount)
+            + ",\"instock_unknown\":false,\"storage_location\":" + (Field(body, "storage_location") == "null" ? "null" : "{\"@id\":" + Field(body, "storage_location") + ",\"name\":\"Shelf A\"}") + "}]}";
+        return _created;
     }
 
     private static string Lot(int id, bool standalone)

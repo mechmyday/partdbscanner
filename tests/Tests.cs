@@ -92,6 +92,13 @@ public static class Tests
         Check("digikey", b.IsVendor && b.Mpn == "NE555P" && b.CustomerPart == "DK-1" && b.Quantity == 25m);
         b = Barcode.Parse(dk.Replace('\u001E', '\u241E').Replace('\u001D', '\u241D').Replace('\u0004', '\u2404'));
         Check("stand-ins", b.IsVendor && b.Mpn == "NE555P" && b.Quantity == 25m);
+        b = Barcode.Parse(dk.Replace('\u001E', '~').Replace('\u001D', '|').Replace('\u0004', '^'));
+        Check("typed by ScanWedge", b.IsVendor && b.Mpn == "NE555P" && b.CustomerPart == "DK-1" && b.Quantity == 25m && b.Raw == dk);
+        b = Barcode.Parse("[)>06|P478-046809618210846+CT-ND|1P046809618210846+|K|1K80973892|10K96892517|11K1|4LCN|Q3|11ZPICK|12Z10313231|13Z9386120|20Z0000");
+        Check("typed by ScanWedge, no RS", b.Mpn == "046809618210846+" && b.CustomerPart == "478-046809618210846+CT-ND" && b.Quantity == 3m);
+        b = Barcode.Parse("[)>\u001E06\u001D1PA|B~C^D\u001DQ1");
+        Check("real separators leave | ~ ^ alone", b.Mpn == "A|B~C^D" && b.Quantity == 1m);
+        Check("| ~ ^ outside supplier labels", Barcode.Parse("A|B~C^D").Raw == "A|B~C^D");
         b = Barcode.Parse(">[)>06\u001DK1\u001D1PBC547\u001DQ100");
         Check("old mouser", b.Mpn == "BC547" && b.Quantity == 100m);
         b = Barcode.Parse("{pbn:X,on:Y,pc:C123,pm:RC0402,qty:500,mc:}");
@@ -348,7 +355,7 @@ public static class Tests
 
     private static void Api(string url)
     {
-        Ctl("amount=10&unknown=0");
+        Ctl("amount=10&unknown=0&created=");
         PartDbClient c = new PartDbClient(url + "/api/", " good ", _roots);
         Check("test connection", c.TestConnection().IndexOf("2 parts") > 0);
 
@@ -398,6 +405,58 @@ public static class Tests
         c.TimeoutMs = 20000;
         Ctl("fault=");
         Check("works again after a timeout", c.TestConnection().IndexOf("2 parts") > 0);
+        Creating(url, c);
+    }
+
+    private static bool Created() { return Json.Str(Ctl("x=1"), "last").StartsWith("POST"); }
+
+    private static void Creating(string url, PartDbClient c)
+    {
+        const string Label = "[)>~06|P9-NEW+CT-ND|1PNEW 1+|Q3|11ZPICK";
+        PartNotFoundException missing = Fails("new label", delegate { c.Lookup(Label); }) as PartNotFoundException;
+        Check("supplier label can be created", missing != null && missing.Label.Mpn == "NEW 1+" && missing.Label.Quantity == 3m);
+        Check("typed text cannot", !(Fails("typed", delegate { c.Lookup("zzz"); }) is PartNotFoundException));
+        Check("nor an unreadable label", !(Fails("unreadable", delegate { c.Lookup("[)>06PX1PYQ3"); }) is PartNotFoundException));
+
+        System.Collections.Generic.List<Choice> categories = c.Categories();
+        Check("categories, all pages, sorted", categories.Count == 3 && categories[0].Name == "Top \u2192 Connectors" && categories[0].Id == 8
+            && categories[0].Iri == "/sub/api/categories/8");
+        System.Collections.Generic.List<Choice> places = c.Locations();
+        Check("locations", places.Count == 2 && places[1].Id == 6);
+
+        NewPart p = new NewPart();
+        p.Label = missing.Label;
+        p.Amount = 3m;
+        Fails("no category", delegate { c.CreatePart(p); });
+        p.Category = categories[0];
+        p.Location = places[0]; // full
+        PartDbException full = Fails("full location", delegate { c.CreatePart(p); });
+        Check("full location: " + full.Message, full.Message.IndexOf("full") > 0 && !full.OutcomeUnknown);
+        Fails("still missing", delegate { c.Lookup(Label); });
+
+        p.Location = places[1];
+        LookupResult r = c.CreatePart(p);
+        Check("created", r.Rows.Count == 1 && r.Rows[0].LotId == 3 && r.Rows[0].Amount == 3m && r.Title == "NEW 1+" && !r.Quantity.HasValue);
+        string post = Json.Str(Ctl("x=1"), "last");
+        Check("post format: " + post, post == "POST /sub/api/parts?_comment=Dolphin%20create%20part application/ld+json {\"name\":\"NEW 1+\",\"category\":\"/sub/api/categories/8\","
+            + "\"manufacturer_product_number\":\"NEW 1+\",\"comment\":\"Supplier label: 9-NEW+CT-ND\",\"partLots\":[{\"amount\":3,\"storage_location\":\"/sub/api/storage_locations/6\"}]}");
+        Check("found after creating", c.Lookup(Label).Rows[0].PartId == 3);
+        Fails("not twice", delegate { c.CreatePart(p); });
+        Check("nothing sent the second time", !Created());
+
+        Ctl("created=&fault=save-and-drop");
+        Check("dropped create is 'maybe saved'", Fails("dropped create", delegate { c.CreatePart(p); }).OutcomeUnknown);
+        Ctl("fault=");
+        Fails("retry after a lost answer makes no duplicate", delegate { c.CreatePart(p); });
+        Check("retry sent nothing", !Created());
+
+        Ctl("created=&integer=1");
+        p.Amount = 1.5m;
+        p.Location = null;
+        Fails("server rounds a new lot", delegate { c.CreatePart(p); });
+        Ctl("created=&integer=0");
+        Check("no location", c.CreatePart(p).Rows[0].Location == "(no location)" && Json.Str(Ctl("x=1"), "last").IndexOf("storage_location") < 0);
+        Ctl("created=");
     }
 
     // ---------------------------------------------------------------- https only
