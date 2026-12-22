@@ -3,7 +3,7 @@
 ## Testing on the Dolphin
 
 - [ ] Scan a Part-DB lot label.
-- [ ] Count, Add and Take on a test lot; check the amount in Part-DB; send `log.txt`.
+- [ ] Count on a test lot; check the amount in Part-DB; send `log.txt`. (Add and Take work.)
 
 ## Later
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
@@ -25,9 +26,12 @@ namespace PartDbScanner
         private readonly Button[] _buttons = new Button[3];
         private readonly MenuItem _find = new MenuItem();
         private readonly MenuItem _menu = new MenuItem();
+        private readonly MenuItem _create = new MenuItem();
 
         private Settings _settings = new Settings();
         private PartDbClient _client; // kept, so that its connection can be used again
+        private Barcode _unknown; // the supplier label that was not found, if it was the last scan
+        private int _categoryId; // chosen last, as the next one is often the same
         private bool _busy;
         private bool _filling;
         private bool _closed;
@@ -79,6 +83,10 @@ namespace PartDbScanner
             _find.Text = "Find";
             _find.Click += delegate { LookUp(_scan.Text); };
             _menu.Text = "Menu";
+            _create.Text = "Create part";
+            _create.Enabled = false;
+            _create.Click += delegate { AskNewPart(); };
+            _menu.MenuItems.Add(_create);
             AddMenu("Test connection", delegate { TestConnection(); });
             AddMenu("Settings", delegate { EditSettings(); });
             AddMenu("Where is the log?", delegate { MessageBox.Show(Settings.LogFile, "Log file"); });
@@ -204,6 +212,7 @@ namespace PartDbScanner
         private void LookUp(string code)
         {
             if (_busy || code.Trim().Length == 0) return;
+            SetUnknown(null);
             Settings setup = Settings.FromSetupCode(code);
             if (setup != null) { UseSetupCode(setup); return; }
             if (code.Trim().StartsWith(Settings.SetupPrefix, StringComparison.OrdinalIgnoreCase))
@@ -287,6 +296,59 @@ namespace PartDbScanner
                     Say("Saved: " + saved.PartName + "\nQty now " + QtyText(saved), false);
                     FocusOn(_scan);
                 });
+        }
+
+        private void SetUnknown(Barcode label)
+        {
+            _unknown = label;
+            _create.Enabled = label != null;
+        }
+
+        private void AskNewPart()
+        {
+            Barcode label = _unknown;
+            if (_busy || label == null) return;
+            Run("Loading categories...",
+                delegate { return new List<Choice>[] { Client().Categories(), Client().Locations() }; },
+                delegate(object o)
+                {
+                    // Opened by a timer, so that the thread that loaded the lists can end first
+                    System.Windows.Forms.Timer open = new System.Windows.Forms.Timer();
+                    open.Interval = 1;
+                    open.Tick += delegate
+                    {
+                        open.Enabled = false;
+                        open.Dispose();
+                        if (!_busy && !_closed) ShowNewPart(label, (List<Choice>[])o);
+                    };
+                    open.Enabled = true;
+                });
+        }
+
+        private void ShowNewPart(Barcode label, List<Choice>[] lists)
+        {
+            NewPart part;
+            Log.Memory("Create part: opening, " + lists[0].Count + " categories, " + lists[1].Count + " locations");
+            using (CreateForm f = new CreateForm(label, lists[0], lists[1], _categoryId))
+            {
+                DialogResult answer = f.ShowDialog();
+                Log.Memory("Create part: closed with " + answer);
+                if (answer != DialogResult.OK || f.Result == null)
+                {
+                    Say("Not created.", false);
+                    FocusOn(_scan);
+                    return;
+                }
+                part = f.Result;
+            }
+            _categoryId = part.Category.Id;
+            Run("Creating...", delegate { return Client().CreatePart(part); }, delegate(object made)
+            {
+                SetUnknown(null);
+                LookupResult r = (LookupResult)made;
+                r.Title = "Created: " + r.Title;
+                Show(r); // leaves the amount empty: the label's quantity is in stock already
+            });
         }
 
         private void TestConnection()
@@ -387,6 +449,12 @@ namespace PartDbScanner
                 _list.Items.Clear();
                 _amount.Text = "";
                 text += "\nThe change MAY be saved. Scan again to check.";
+            }
+            PartNotFoundException missing = error as PartNotFoundException;
+            if (missing != null)
+            {
+                SetUnknown(missing.Label);
+                text = "Not found: " + NewPart.NameFor(missing.Label) + "\nTo add it: Menu > Create part"; // two lines fit
             }
             if (known != null) Log.Write("Shown: " + text);
             else Log.Error("unexpected", error);

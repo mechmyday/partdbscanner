@@ -50,7 +50,20 @@ into the current field. In the ScanWedge settings:
 
 - turn ScanWedge on
 - add a carriage return (Enter) as the suffix
-- turn on QR Code and Data Matrix
+- turn on QR Code and Data Matrix (first number `1` under Symbologies). If ScanWedge beeps
+  after about 5 seconds but types nothing, they are probably off.
+- set SendMode to `2`, "Virtual Key (safe)". The default, `0`, holds a virtual Shift for capitals
+  and sometimes misses it, so `K` arrives as `k`.
+- for SendMode `0` only, add three keys to VKMapping, or DigiKey and Mouser labels cannot be read.
+  That mode drops characters that are not in this table, so the labels' fields run together:
+
+  | Key | Value | Types |
+  |---|---|---|
+  | `29` | `220,1,0` | `\|` |
+  | `30` | `192,1,0` | `~` |
+  | `4` | `54,1,0` | `^` |
+
+The settings are in `\Honeywell\Scanwedge.exm` on the Dolphin. Restart ScanWedge after changing them.
 
 ## Use
 
@@ -62,6 +75,11 @@ into the current field. In the ScanWedge settings:
 | DigiKey, Mouser or LCSC label | parts with that part number, and fills in the quantity |
 | a lot's own barcode, an IPN or manufacturer part number | the matching lots |
 | typed text | parts whose name contains it |
+
+If a supplier label's part is not in Part-DB, choose **Menu > Create part**. Pick a category and
+a location (or scan a location label), check the amount, then tap **Create**. The new part gets the
+part number from the label and one lot; add the rest, such as its description, in Part-DB.
+This needs permission to create parts.
 
 Enter the amount, then tap **Count** (set the amount), **Add** or **Take**.
 Enter never saves, so you can scan the next label from either field.
@@ -99,7 +117,7 @@ with a bug report. Repeat the problem, close the app, then copy the file from th
   overwrite each other. Changes appear in Part-DB's log as edits with a
   "Dolphin ..." comment, not as stock withdrawals.
 - It needs a connection; there is no offline queue.
-- It cannot create parts or lots.
+- It creates parts only from supplier labels, and lots only along with a new part.
 
 ## Build
 
@@ -135,4 +153,4 @@ WMDC is no longer offered by Microsoft. On Windows 11 it worked like this:
 
 ## Status
 
-Runs on a Dolphin 99EX and looks up parts on a real Part-DB server. Stock changes are tested only against the fake server so far.
+Runs on a Dolphin 99EX and looks up parts on a real Part-DB server. Creating a part, Add and Take work there too; Count is tested only against the fake server so far.

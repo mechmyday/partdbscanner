@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -47,6 +48,32 @@ namespace PartDbScanner
                 }
                 catch (Exception) { } // card full, removed or write-protected
             }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MemoryStatus
+        {
+            public uint Length, Load, TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual;
+        }
+
+        [DllImport("coredll.dll")]
+        private static extern void GlobalMemoryStatus(ref MemoryStatus s);
+
+        /// <summary>
+        /// Writes a line with the free memory. Windows Mobile closes programs when it runs low,
+        /// and each program has only 32 MB of addresses.
+        /// </summary>
+        public static void Memory(string text)
+        {
+            try
+            {
+                MemoryStatus s = new MemoryStatus();
+                s.Length = 32;
+                GlobalMemoryStatus(ref s);
+                text += " (free: " + s.AvailPhys / 1024 + " KB memory, " + s.AvailVirtual / 1024 + " KB addresses)";
+            }
+            catch (Exception) { } // not on a PC
+            Write(text);
         }
 
         public static void Error(string what, Exception ex)
