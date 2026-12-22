@@ -81,6 +81,9 @@ a location (or scan a location label), check the amount, then tap **Create**. Th
 part number from the label and one lot; add the rest, such as its description, in Part-DB.
 This needs permission to create parts.
 
+Categories and locations are chosen one level at a time: tap an entry to open or mark it, **Up** to go back.
+**Choose** takes the path shown at the top, so a level can be chosen as well as opened.
+
 Enter the amount, then tap **Count** (set the amount), **Add** or **Take**.
 Enter never saves, so you can scan the next label from either field.
 

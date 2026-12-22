@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -43,6 +44,7 @@ public static class Tests
         Barcodes();
         QrTests();
         JsonTests();
+        Levels();
         Certificates(args[0]);
         Console.WriteLine("http:");
         Api("http://localhost:" + port["http"] + "/sub");
@@ -71,6 +73,31 @@ public static class Tests
     private static PartDbClient Good(string url) { return new PartDbClient(url, "good", _roots); }
 
     // ---------------------------------------------------------------- offline parts
+
+    private static void Levels()
+    {
+        List<Choice> all = new List<Choice>();
+        string[] names = { "Attic > Box", "Lab", "Lab > Cabinet", "Lab > Cabinet > Drawer 1", "Lab > Shelf", "Shed", "Shed > Cabinet", "Shed > Cabinet > Drawer 1", "Twin", "Twin", "X\u2192Y" };
+        for (int i = 0; i < names.Length; i++)
+        {
+            Choice c = new Choice();
+            c.Id = i + 1;
+            c.Name = names[i].Replace(">", "\u2192");
+            all.Add(c);
+        }
+        Level top = Level.Tree(all);
+        Check("levels: top", top.Parent == null && top.Choice == null && top.Path == "" && top.Children.Count == 6);
+        Level attic = top.Children[0];
+        Check("levels: missing parent", attic.Name == "Attic" && attic.Choice == null && attic.Children.Count == 1 && attic.Children[0].Choice == all[0]);
+        Level lab = top.Children[1];
+        Check("levels: parent is a choice too", lab.Choice == all[1] && lab.Children.Count == 2 && lab.Children[1].Name == "Shelf");
+        Check("levels: same name, other parent", top.Find(4).Name == "Drawer 1" && top.Find(8).Name == "Drawer 1" && top.Find(4).Parent.Parent == lab && top.Find(8).Parent.Parent == top.Children[2]);
+        Check("levels: same path twice", top.Children[3].Choice == all[8] && top.Children[4].Choice == all[9]);
+        Check("levels: arrow inside a name", top.Children[5].Name == "X\u2192Y");
+        foreach (Choice c in all) Check("levels: path of " + c.Id, top.Find(c.Id).Choice == c && top.Find(c.Id).Path == c.Name);
+        Check("levels: unknown ID", top.Find(0) == null && top.Find(99) == null);
+        Check("levels: none", Level.Tree(new List<Choice>()).Children.Count == 0);
+    }
 
     private static void Barcodes()
     {
