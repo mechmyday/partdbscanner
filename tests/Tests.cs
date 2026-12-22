@@ -45,6 +45,7 @@ public static class Tests
         QrTests();
         JsonTests();
         Levels();
+        Asking();
         Certificates(args[0]);
         Console.WriteLine("http:");
         Api("http://localhost:" + port["http"] + "/sub");
@@ -100,6 +101,28 @@ public static class Tests
         foreach (Choice c in all) Check("levels: path of " + c.Id, top.Find(c.Id).Choice == c && top.Find(c.Id).Path == c.Name);
         Check("levels: unknown ID", top.Find(0) == null && top.Find(99) == null);
         Check("levels: none", Level.Tree(new List<Choice>()).Children.Count == 0);
+    }
+
+    private static void Asking()
+    {
+        Check("ask: part and quantity", AddForm.Question(Barcode.Parse("[)>~06|P9-NEW-ND|1PNEW-1|Q3")) == "Not in Part-DB:\nNEW-1\nQuantity 3\n\nAdd it?");
+        Check("ask: no quantity", AddForm.Question(Barcode.Parse("[)>~06|P9-NEW-ND")) == "Not in Part-DB:\n9-NEW-ND\n\nAdd it?");
+
+        TypedScan t = new TypedScan();
+        int now = int.MaxValue - 5; // the tick count wraps around after 25 days
+        Check("ask: Enter alone", t.Add('\r', now) == null);
+        Check("ask: spaces and Enter", t.Add(' ', now) == null && t.Add('\r', now) == null);
+        string label = "[)>\u001E06\u001D1PYN-1\u001DQ3\u001E\u0004";
+        bool early = false;
+        foreach (char c in label) { unchecked { now++; } if (t.Add(c, now) != null) early = true; }
+        string scan = t.Add('\r', now);
+        Check("ask: scan is complete", !early && scan == "[)>\u241E06\u241D1PYN-1\u241DQ3\u241E\u2404" && Barcode.Parse(scan).Mpn == "YN-1");
+        t.Add('\n', now); // some wedges send it after Enter
+        t.Add('y', now);
+        Check("ask: next scan starts empty", t.Add('\r', now + 2000) == "y");
+        t.Add('x', now);
+        t.Add('L', now + 2001);
+        Check("ask: stray key before a scan", t.Add('\r', now + 2001) == "L");
     }
 
     private static void Barcodes()
