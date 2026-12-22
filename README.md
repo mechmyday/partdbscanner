@@ -81,6 +81,10 @@ a location (or scan a location label), check the amount, then tap **Create**. Th
 part number from the label and one lot; add the rest, such as its description, in Part-DB.
 This needs permission to create parts.
 
+If Part-DB refuses the category or location, for example because the location is full or marked as not
+for parts, nothing is created. The screen comes back with the reason and everything you entered:
+choose or scan another one and tap **Create** again.
+
 Categories and locations are chosen one level at a time: tap an entry to open or mark it, **Up** to go back.
 **Choose** takes the path shown at the top, so a level can be chosen as well as opened.
 
@@ -117,8 +121,8 @@ root in `roots.pem`, the host name, and the dates.
 
 - `list-categories.txt` and `list-storage_locations.txt`, next to the program, hold the choices for
   Create part, so that it opens without waiting. They are loaded again after 24 hours, with
-  **Menu > Refresh lists**, when you look up a location that is not in them, and when Part-DB
-  refuses to create a part. They belong to one server address, do not contain the token, and can be deleted.
+  **Menu > Refresh lists**, when you look up a location that is not in them, and when a chosen
+  category or location no longer exists in Part-DB. They belong to one server address, do not contain the token, and can be deleted.
 - Stock is never kept: every scan, Count, Add and Take reads the current amount from the server.
 - The TLS session is kept in memory only, until the app closes.
 

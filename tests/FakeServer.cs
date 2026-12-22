@@ -29,6 +29,9 @@ public static class FakeServer
     private static string _cert = "";    // served by "https" instead of its own certificate
     private static string _keep = "";    // seconds to announce in a Keep-Alive header
     private static bool _short;          // lists have fewer entries than they claim
+    private static string _refuse = "validator.part_lot.location_full"; // why location 7 takes no new parts
+    private static bool _gone;           // location 7 was deleted
+    private static string _also = "";    // another field that is refused, or: bare, crash
     private static Dictionary<string, X509Certificate2> _certs;
 
     public static void Main(string[] a)
@@ -290,6 +293,9 @@ public static class FakeServer
                 case "next": _next = v; break;
                 case "cert": _cert = v; break;
                 case "keep": _keep = v; break;
+                case "refuse": _refuse = v; break;
+                case "gone": _gone = v == "1"; break;
+                case "also": _also = Uri.UnescapeDataString(v); break;
                 case "short": _short = v == "1"; break;
             }
         }
@@ -325,7 +331,7 @@ public static class FakeServer
         switch (path)
         {
             case "/api/categories": return Page(query, "categories", "Resistors", "ICs", "Connectors");
-            case "/api/storage_locations": return Page(query, "storage_locations", "Shelf A", "Full box");
+            case "/api/storage_locations": return _gone ? Page(query, "storage_locations", "Shelf A") : Page(query, "storage_locations", "Shelf A", "Cabinet");
             case "/api/part_lots/1": return Lot(1, true);
             case "/api/parts/1": return Part(1);
             case "/api/storage_locations/7": return "{\"id\":7,\"name\":\"Shelf A\"}";
@@ -356,15 +362,34 @@ public static class FakeServer
 
     private static string Create(string body, out int status)
     {
+        bool seven = Field(body, "storage_location").Contains("/7\"");
+        status = 500;
+        if (_also == "crash") return "{\"detail\":\"Internal Server Error\"}";
+        status = 400;
+        if (_also == "bare") return "<html>";
+        if (seven && _gone) return "{\"@type\":\"hydra:Error\",\"status\":400,\"detail\":\"Item not found for \\\"\\/sub\\/api\\/storage_locations\\/7\\\".\"}";
         status = 422;
-        if (Field(body, "category") == "null") return "{\"detail\":\"category: missing\"}";
-        if (Field(body, "storage_location").Contains("/7")) return "{\"detail\":\"The storage location was marked as full.\"}";
+        if (seven && _also.Length > 0) return Violations("partLots[0].storage_location", _refuse, _also, "validator.isSelectable");
+        if (_also.Length > 0) return Violations(_also, "validator.isSelectable");
+        if (seven) return Violations("partLots[0].storage_location", _refuse);
         status = 201;
         decimal amount = decimal.Parse(Field(body, "amount"), CultureInfo.InvariantCulture);
         _created = "{\"id\":3,\"name\":" + Field(body, "name") + ",\"ipn\":null,\"manufacturer_product_number\":" + Field(body, "manufacturer_product_number")
             + ",\"partLots\":[{\"@id\":\"/sub/api/part_lots/3\",\"id\":3,\"description\":\"\",\"amount\":" + Num(_integerOnly ? Math.Round(amount) : amount)
             + ",\"instock_unknown\":false,\"storage_location\":" + (Field(body, "storage_location") == "null" ? "null" : "{\"@id\":" + Field(body, "storage_location") + ",\"name\":\"Shelf A\"}") + "}]}";
         return _created;
+    }
+
+    /// <summary>A refusal the way API Platform writes it. Arguments: path, message, path, message...</summary>
+    private static string Violations(params string[] v)
+    {
+        string list = "", detail = "";
+        for (int i = 0; i < v.Length; i += 2)
+        {
+            list += (i > 0 ? "," : "") + "{\"propertyPath\":\"" + v[i] + "\",\"message\":\"" + v[i + 1] + "\",\"code\":null}";
+            detail += (i > 0 ? "\\n" : "") + v[i] + ": " + v[i + 1];
+        }
+        return "{\"@type\":\"ConstraintViolation\",\"status\":422,\"violations\":[" + list + "],\"detail\":\"" + detail + "\",\"hydra:description\":\"" + detail + "\"}";
     }
 
     private static string Lot(int id, bool standalone)

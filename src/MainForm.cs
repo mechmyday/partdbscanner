@@ -31,6 +31,7 @@ namespace PartDbScanner
         private Settings _settings = new Settings();
         private PartDbClient _client; // kept, so that its connection can be used again
         private Barcode _unknown; // the supplier label that was not found, if it was the last scan
+        private PartRefusedException _refused; // the last try to create it, if Part-DB refused that
         private int _categoryId; // chosen last, as the next one is often the same
         private bool _busy;
         private bool _filling;
@@ -307,6 +308,7 @@ namespace PartDbScanner
         private void SetUnknown(Barcode label)
         {
             _unknown = label;
+            _refused = null;
             _create.Enabled = label != null;
         }
 
@@ -335,7 +337,7 @@ namespace PartDbScanner
         {
             NewPart part;
             Log.Memory("Create part: opening, " + lists[0].Count + " categories, " + lists[1].Count + " locations");
-            using (CreateForm f = new CreateForm(label, lists[0], lists[1], _categoryId))
+            using (CreateForm f = new CreateForm(label, lists[0], lists[1], _categoryId, Client().RefusedLocations, _refused))
             {
                 DialogResult answer = f.ShowDialog();
                 Log.Memory("Create part: closed with " + answer);
@@ -347,6 +349,7 @@ namespace PartDbScanner
                 }
                 part = f.Result;
             }
+            _refused = null;
             _categoryId = part.Category.Id;
             Run("Creating...", delegate { return Client().CreatePart(part); }, delegate(object made)
             {
@@ -408,6 +411,7 @@ namespace PartDbScanner
             {
                 if (f.ShowDialog() != DialogResult.OK) return;
                 _client = null;
+                _refused = null; // its category and location belong to the old server
                 TestConnection();
             }
         }
@@ -465,6 +469,12 @@ namespace PartDbScanner
             if (known != null) Log.Write("Shown: " + text);
             else Log.Error("unexpected", error);
             Say(text, true);
+            PartRefusedException refused = error as PartRefusedException;
+            if (refused != null)
+            {
+                _refused = refused;
+                AskNewPart(); // shows why, with everything that was entered
+            }
         }
 
         private void SetBusy(bool busy)

@@ -436,6 +436,7 @@ public static class Tests
         Ctl("fault=");
         Check("works again after a timeout", c.TestConnection().IndexOf("2 parts") > 0);
         Creating(url, c);
+        Refusals(c);
     }
 
     private static bool Created() { return Json.Str(Ctl("x=1"), "last").StartsWith("POST"); }
@@ -462,7 +463,7 @@ public static class Tests
         p.Category = categories[0];
         p.Location = places[0]; // full
         PartDbException full = Fails("full location", delegate { c.CreatePart(p); });
-        Check("full location: " + full.Message, full.Message.IndexOf("full") > 0 && !full.OutcomeUnknown);
+        Check("full location: " + full.Message, full is PartRefusedException && ((PartRefusedException)full).Location == "This location is full." && !full.OutcomeUnknown);
         Fails("still missing", delegate { c.Lookup(Label); });
 
         p.Location = places[1];
@@ -488,6 +489,75 @@ public static class Tests
         Ctl("created=&integer=0");
         Check("no location", c.CreatePart(p).Rows[0].Location == "(no location)" && Json.Str(Ctl("x=1"), "last").IndexOf("storage_location") < 0);
         Ctl("created=");
+    }
+
+    /// <summary>Tries to create a part and says what was refused: category|location|message.</summary>
+    private static string Refusal(PartDbClient c, NewPart p)
+    {
+        PartDbException ex = Fails("refusal", delegate { c.CreatePart(p); });
+        PartRefusedException r = ex as PartRefusedException;
+        if (r == null) return "other " + ex.Status + (ex.OutcomeUnknown ? ", maybe saved" : "");
+        Check("a refusal keeps what was entered", r.Part == p && !r.OutcomeUnknown);
+        return r.Category + "|" + r.Location + "|" + r.Message;
+    }
+
+    private static void Refusals(PartDbClient c)
+    {
+        const string Blocked = "Part-DB allows no parts in this location.";
+        const string Again = "|Not created. Choose another location, then tap Create.";
+        c.ForgetLists();
+        NewPart p = new NewPart();
+        p.Label = Barcode.Parse("[)>~06|1PNEW 3|Q1");
+        p.Category = c.Categories()[0];
+        p.Location = c.Locations()[0];
+        p.Amount = 1m;
+
+        Ctl("created=&refuse=validator.isSelectable");
+        decimal before = Count("requests");
+        Check("blocked location", Refusal(c, p) == "|" + Blocked + Again);
+        Check("sent once", Count("requests") == before + 3 && Created()); // two lookups and the POST
+        Check("remembered", c.RefusedLocations.Count == 1 && c.RefusedLocations[7] == Blocked);
+        Check("lists are kept", !Loads(c));
+        Ctl("refuse=validator.part_lot.only_existing");
+        Check("only existing parts", Refusal(c, p) == "|This location only takes parts it already has." + Again);
+        Ctl("refuse=validator.part_lot.single_part");
+        Check("single part", Refusal(c, p) == "|This location is for a single part and has one." + Again);
+        Ctl("refuse=Voll.");
+        Check("translated by the server", Refusal(c, p) == "|Voll." + Again);
+
+        Ctl("refuse=validator.isSelectable&also=category");
+        Check("both", Refusal(c, p) == "Part-DB allows no parts in this category.|" + Blocked + "|Not created. Choose another category and location, then tap Create.");
+        Choice seven = p.Location;
+        p.Location = null;
+        Check("category", Refusal(c, p) == "Part-DB allows no parts in this category.||Not created. Choose another category, then tap Create.");
+        Ctl("also=partLots[0].storage_location");
+        Check("location refused although none was sent", Refusal(c, p) == "|" + Blocked + Again);
+        Ctl("also=name");
+        Check("another field", Refusal(c, p) == "||Not created. Part-DB says: name: validator.isSelectable");
+        Check("lists are still kept", !Loads(c));
+
+        // Not a clear answer about the input: never offered for another try
+        Ctl("also=crash");
+        Check("500", Refusal(c, p) == "other 500, maybe saved");
+        Ctl("also=bare");
+        Check("400 without a reason", Refusal(c, p) == "other 400");
+        Ctl("also=&fault=save-and-drop");
+        Check("no answer", Refusal(c, p) == "other 0, maybe saved");
+        Ctl("fault=&created=");
+
+        p.Location = seven;
+        c.Categories();
+        Ctl("gone=1");
+        Check("deleted location", Refusal(c, p) == "|This location is no longer in Part-DB." + Again);
+        Check("a deleted location makes the lists load again", Loads(c) && c.Locations().Count == 1 && c.RefusedLocations.Count == 0);
+        Ctl("gone=0&refuse=validator.part_lot.location_full");
+
+        p.Location = c.Locations()[0];
+        c.RefusedLocations[p.Location.Id] = "x";
+        c.CreatePart(p);
+        Check("forgotten once it works", c.RefusedLocations.Count == 0);
+        Ctl("created=");
+        c.ForgetLists();
     }
 
     // ---------------------------------------------------------------- lists kept on the device
@@ -583,7 +653,7 @@ public static class Tests
         p.Location = c.Locations()[0]; // full
         Ctl("created=");
         Fails("full", delegate { c.CreatePart(p); });
-        Check("a refused choice makes the lists load again", Loads(c));
+        Check("a refused choice does not make the lists load again", !Loads(c));
 
         Ctl("amount=10");
         c.Lookup("L0001");
