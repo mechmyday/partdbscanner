@@ -151,6 +151,25 @@ WMDC is no longer offered by Microsoft. On Windows 11 it worked like this:
    `SvcHostSplitDisable` = 1 under each one's key in `HKLM\SYSTEM\CurrentControlSet\Services`.
 3. Restart the PC and plug the Dolphin in again. Choose "Connect without setting up your device".
 
+## Start ScanWedge by itself, and open the app with a button
+
+`setup-device.ps1` sets this up over USB, after `build.ps1` and `deploy.ps1`:
+
+    powershell -ExecutionPolicy Bypass -File setup-device.ps1 -WhatIf
+
+| Command | Does |
+|---|---|
+| `setup-device.ps1` | adds the Start menu shortcut, and starts ScanWedge when the Dolphin starts |
+| `-ListButtons` | lists the buttons and what they do now |
+| `-Button Left -Force` | also opens the app with that button, and starts HotKeys when the Dolphin starts |
+| `-Undo` | puts back everything the script changed, from `bin\device-undo.json` |
+
+Add `-WhatIf` to only see what would change. Without `-Force`, it stops before replacing a button's
+assignment or a different shortcut. Restart the Dolphin afterwards.
+
+- The buttons are F1 to F4 and the two side buttons, Left and Right. The side buttons scan by
+  default; one that opens the app no longer does. The SCAN key is not in the list and keeps scanning.
+- According to Honeywell's manual, button assignments work only while HotKeys (Start > Power Tools) runs.
 ## Status
 
 Runs on a Dolphin 99EX and looks up parts on a real Part-DB server. Creating a part, Add and Take work there too; Count is tested only against the fake server so far.
