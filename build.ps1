@@ -19,7 +19,7 @@ Copy-Item "$PSScriptRoot\lib\roots.pem" $bin -Force
 $refs = @('mscorlib', 'System', 'System.Core', 'System.Drawing', 'System.Windows.Forms' | ForEach-Object { "/r:$ref\$_.dll" })
 # BouncyCastle is compiled into the program, so that the device has no DLL to find.
 # Warnings about its code are left out.
-& $csc35 /nologo /noconfig /nostdlib /target:winexe /main:PartDbScanner.Program /optimize /warn:4 /define:NETCF_2_0 "/out:$bin\PartDbScanner.exe" $refs "$PSScriptRoot\src\*.cs" "/recurse:$bc\*.cs" |
+& $csc35 /nologo /noconfig /nostdlib /target:winexe /main:PartDbScanner.Program /optimize /warn:4 /define:NETCF_2_0 "/win32icon:$PSScriptRoot\src\app.ico" "/out:$bin\PartDbScanner.exe" $refs "$PSScriptRoot\src\*.cs" "/recurse:$bc\*.cs" |
     Where-Object { $_ -notmatch '^(.*\\)?obj\\bc\\.*(: warning |Location of symbol)' }
 if ($LASTEXITCODE) { throw 'Device build failed' }
 

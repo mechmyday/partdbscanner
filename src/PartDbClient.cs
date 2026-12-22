@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
+using System.Threading;
 
 namespace PartDbScanner
 {
@@ -13,6 +14,7 @@ namespace PartDbScanner
         public readonly int Status;
         /// <summary>True if a write may have reached the server although no answer came back.</summary>
         public readonly bool OutcomeUnknown;
+        public object Reply; // the server's answer, if it was JSON
 
         public PartDbException(string message, int status, bool outcomeUnknown)
             : base(message)
@@ -30,6 +32,31 @@ namespace PartDbScanner
         public readonly Barcode Label;
 
         public PartNotFoundException(string message, Barcode label) : base(message) { Label = label; }
+    }
+
+    /// <summary>
+    /// Part-DB looked at a new part and said what is wrong with it. Nothing was saved, so it can be changed and sent again.
+    /// </summary>
+    public sealed class PartRefusedException : PartDbException
+    {
+        public readonly NewPart Part;
+        public readonly string Category; // what is wrong with the category, or ""
+        public readonly string Location;
+
+        public PartRefusedException(NewPart part, string category, string location, string other, int status)
+            : base(Text(category.Length > 0, location.Length > 0, other), status, false)
+        {
+            Part = part;
+            Category = category;
+            Location = location;
+        }
+
+        private static string Text(bool category, bool location, string other)
+        {
+            string choose = category && location ? "category and location" : category ? "category" : "location";
+            return "Not created." + (category || location ? " Choose another " + choose + ", then tap Create." : "")
+                + (other.Length > 0 ? " Part-DB says: " + other : "");
+        }
     }
 
     /// <summary>A category or storage location to choose from.</summary>
@@ -79,10 +106,19 @@ namespace PartDbScanner
         private const int PageSize = 100;
         private readonly string _api;
         private readonly string _token;
-        private readonly HttpsConnection _https; // null for plain http
+        private HttpsConnection _https; // null for plain http
+        private HttpsConnection _ahead; // connected by Prepare(), not taken yet
+        private bool _asked; // _https was used
+        private readonly object _sync = new object(); // guards the two above
         private DateTime _serverTime;
+        private readonly Dictionary<string, KeptList> _lists = new Dictionary<string, KeptList>();
+        private bool _filesOutdated;
+        /// <summary>Locations that Part-DB refused for a new part in this run, by ID, with the reason.</summary>
+        public readonly Dictionary<int, string> RefusedLocations = new Dictionary<int, string>();
 
         public int TimeoutMs = 20000;
+        /// <summary>How long the category and location lists are used before they are loaded again.</summary>
+        public TimeSpan KeepLists = new TimeSpan(24, 0, 0);
 
         /// <param name="rootsFile">PEM file of trusted root certificates, used for https</param>
         public PartDbClient(string baseUrl, string token, string rootsFile)
@@ -98,6 +134,37 @@ namespace PartDbScanner
             try { uri = new Uri(_api); }
             catch (UriFormatException) { throw new PartDbException("The server address is not valid."); }
             if (uri.Scheme == "https") _https = new HttpsConnection(uri.Host, uri.Port, rootsFile);
+        }
+
+        /// <summary>
+        /// Connects in the background, as the first secure connection of a run is the slowest.
+        /// It has a connection of its own until that is ready, so a scan never waits for it.
+        /// </summary>
+        public Thread Prepare()
+        {
+            if (_https == null) return null;
+            HttpsConnection c = new HttpsConnection(_https);
+            c.TimeoutMs = TimeoutMs;
+            Thread t = new Thread(delegate()
+            {
+                try { c.Connect(); }
+                catch (Exception ex)
+                {
+                    Log.Write("Not connected ahead of time: " + ex.Message); // the first scan shows the reason
+                    return;
+                }
+                bool late;
+                lock (_sync)
+                {
+                    late = _asked;
+                    if (!late) _ahead = c;
+                }
+                if (late) c.Close();
+            });
+            t.IsBackground = true;
+            t.Priority = ThreadPriority.BelowNormal;
+            t.Start();
+            return t;
         }
 
         // ---------------------------------------------------------------- lookup
@@ -156,6 +223,8 @@ namespace PartDbScanner
         {
             LookupResult r = new LookupResult();
             object loc = Send("GET", "storage_locations/" + id, null);
+            KeptList known = Kept("storage_locations");
+            if (known != null && !known.Has(id)) ForgetLists(); // it is new
             object list = Send("GET", "parts?storage_location=" + id + "&itemsPerPage=" + PageSize, null);
             foreach (object part in Members(list)) AddRows(r, part, id);
             r.Title = LocationName(loc) + ": " + r.Rows.Count + " lots" + Truncated(list);
@@ -320,8 +389,61 @@ namespace PartDbScanner
 
         public List<Choice> Locations() { return Choices("storage_locations"); }
 
+        /// <summary>Makes the next use of the category and location lists load them from the server.</summary>
+        public void ForgetLists()
+        {
+            Log.Write("Lists forgotten");
+            _lists.Clear();
+            RefusedLocations.Clear();
+            _filesOutdated = true; // even if they cannot be deleted
+            KeptList.Delete("categories");
+            KeptList.Delete("storage_locations");
+        }
+
+        public string RefreshLists()
+        {
+            ForgetLists();
+            return "Loaded " + Categories().Count + " categories and " + Locations().Count + " locations.";
+        }
+
+        /// <summary>The list in memory or in its file, or null if there is none or it is too old.</summary>
+        private KeptList Kept(string kind)
+        {
+            KeptList k;
+            if (!_lists.TryGetValue(kind, out k))
+            {
+                k = _filesOutdated ? null : KeptList.Read(_api, kind);
+                if (k == null) return null;
+                _lists[kind] = k;
+            }
+            // Loaded in the future: the clock was changed, so the age is unknown
+            TimeSpan age = DateTime.UtcNow - k.Loaded;
+            return age >= TimeSpan.Zero && age < KeepLists ? k : null;
+        }
+
         private List<Choice> Choices(string kind)
         {
+            KeptList k = Kept(kind);
+            if (k != null) Log.Write(kind + ": " + k.Choices.Count + " kept since " + k.Loaded.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " UTC");
+            else
+            {
+                k = new KeptList();
+                k.Loaded = DateTime.UtcNow;
+                bool complete;
+                k.Choices = LoadChoices(kind, out complete);
+                if (complete)
+                {
+                    _lists[kind] = k;
+                    k.Write(_api, kind);
+                }
+            }
+            return new List<Choice>(k.Choices); // the caller may change its copy
+        }
+
+        /// <param name="complete">false if the list is empty or some are missing, so not worth keeping</param>
+        private List<Choice> LoadChoices(string kind, out bool complete)
+        {
+            complete = false;
             List<Choice> all = new List<Choice>();
             for (int page = 1; page <= 100; page++)
             {
@@ -336,7 +458,8 @@ namespace PartDbScanner
                     if (c.Iri.Length > 0) all.Add(c);
                 }
                 // The server may allow fewer per page than asked for
-                if (members.Count == 0 || all.Count >= Total(list)) break;
+                complete = all.Count > 0 && all.Count >= Total(list);
+                if (members.Count == 0 || complete) break;
             }
             all.Sort(delegate(Choice a, Choice b) { return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
             return all;
@@ -363,13 +486,65 @@ namespace PartDbScanner
             body += ",\"partLots\":[{\"amount\":" + Barcode.Format(p.Amount)
                 + (p.Location == null ? "" : ",\"storage_location\":" + Json.Quote(p.Location.Iri)) + "}]}";
 
-            object part = Send("POST", "parts?_comment=" + Esc("Dolphin create part"), body);
+            object part;
+            try { part = Send("POST", "parts?_comment=" + Esc("Dolphin create part"), body); }
+            catch (PartDbException ex)
+            {
+                // Perhaps the category or location was deleted since the lists were loaded.
+                // With 422 they exist, but may not be used.
+                if (ex.Status == 400 || ex.Status == 404) ForgetLists();
+                PartRefusedException refused = Explain(p, ex);
+                if (refused == null) throw;
+                throw refused;
+            }
+            if (p.Location != null) RefusedLocations.Remove(p.Location.Id);
             LookupResult r = new LookupResult();
             r.Title = Json.Str(part, "name");
             AddRows(r, part, 0);
             if (r.Rows.Count != 1 || r.Rows[0].LotId == 0 || r.Rows[0].Amount != p.Amount)
                 throw new PartDbException("Part created, but check its amount: Part-DB did not confirm " + Barcode.Format(p.Amount) + ". Scan the label again.");
             return r;
+        }
+
+        /// <summary>What Part-DB has against a new part, or null if its answer does not say.</summary>
+        private PartRefusedException Explain(NewPart p, PartDbException ex)
+        {
+            if (ex.Status != 400 && ex.Status != 422) return null;
+            string category = "", location = "", other = "";
+            List<object> violations = Json.List(ex.Reply, "violations");
+            foreach (object v in violations)
+            {
+                string path = Json.Str(v, "propertyPath"), message = Json.Str(v, "message");
+                if (path == "category") category = Reason(message, "category");
+                else if (path == "partLots[0].storage_location")
+                {
+                    location = Reason(message, "location");
+                    if (p.Location != null) RefusedLocations[p.Location.Id] = location;
+                }
+                else other += (other.Length > 0 ? "\n" : "") + path + ": " + message;
+            }
+            if (violations.Count == 0)
+            {
+                // Item not found for "/api/storage_locations/7".
+                string detail = Detail(ex.Reply);
+                if (detail.IndexOf("\"" + p.Category.Iri + "\"") >= 0) category = "This category is no longer in Part-DB.";
+                else if (p.Location != null && detail.IndexOf("\"" + p.Location.Iri + "\"") >= 0) location = "This location is no longer in Part-DB.";
+                else other = detail;
+            }
+            return category.Length + location.Length + other.Length == 0 ? null : new PartRefusedException(p, category, location, other, ex.Status);
+        }
+
+        /// <summary>Part-DB's own words, unless it sent only the name of the message, such as validator.isSelectable.</summary>
+        private static string Reason(string message, string what)
+        {
+            switch (message)
+            {
+                case "validator.isSelectable": return "Part-DB allows no parts in this " + what + ".";
+                case "validator.part_lot.location_full": return "This location is full.";
+                case "validator.part_lot.only_existing": return "This location only takes parts it already has.";
+                case "validator.part_lot.single_part": return "This location is for a single part and has one.";
+                default: return message.Length > 0 ? message : "Part-DB refused this " + what + ".";
+            }
         }
 
         // ---------------------------------------------------------------- JSON helpers
@@ -430,6 +605,15 @@ namespace PartDbScanner
 
         private HttpReply FetchSecure(string method, string url, byte[] data)
         {
+            lock (_sync)
+            {
+                _asked = true;
+                if (_ahead != null)
+                {
+                    _https = _ahead;
+                    _ahead = null;
+                }
+            }
             _https.TimeoutMs = TimeoutMs;
             string headers = "Accept: application/ld+json\r\nUser-Agent: PartDbScanner\r\nAuthorization: Bearer " + _token + "\r\n";
             if (data != null) headers += "Content-Type: " + BodyType(method) + "\r\n";
@@ -514,14 +698,10 @@ namespace PartDbScanner
 
         private static PartDbException Refused(HttpReply r, bool write)
         {
-            string detail = "";
-            try
-            {
-                object o = Json.Parse(r.Text);
-                detail = Json.Str(o, "detail");
-                if (detail.Length == 0) detail = Json.Str(o, "hydra:description");
-            }
+            object reply = null;
+            try { reply = Json.Parse(r.Text); }
             catch (FormatException) { }
+            string detail = Detail(reply);
 
             switch (r.Status)
             {
@@ -529,8 +709,16 @@ namespace PartDbScanner
                 case 403: return new PartDbException("This token or user may not do that (403).", 403, false);
                 case 404: return new PartDbException("Not found in Part-DB.", 404, false);
                 default:
-                    return new PartDbException("Server error " + r.Status + (detail.Length > 0 ? ": " + detail : ""), r.Status, write && r.Status >= 500);
+                    PartDbException ex = new PartDbException("Server error " + r.Status + (detail.Length > 0 ? ": " + detail : ""), r.Status, write && r.Status >= 500);
+                    ex.Reply = reply;
+                    return ex;
             }
+        }
+
+        private static string Detail(object reply)
+        {
+            string s = Json.Str(reply, "detail");
+            return s.Length > 0 ? s : Json.Str(reply, "hydra:description");
         }
     }
 }

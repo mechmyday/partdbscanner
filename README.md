@@ -1,7 +1,32 @@
-# Part-DB scanner for the Honeywell Dolphin 99EX
+# <img src="docs/icon.png" width="40" alt=""> Part-DB scanner for the Honeywell Dolphin 99EX
 
 A native Windows Mobile app (C#, .NET Compact Framework 3.5) that looks up parts
 in Part-DB by barcode and counts, adds or takes stock through the REST API.
+
+<table>
+<tr>
+<td><img src="docs/part-found.png" width="220" alt="Main screen: the part NE555P timer in Drawer 4 with quantity 40, the buttons Count, Add and Take, and a list of its three lots"></td>
+<td><img src="docs/saved.png" width="220" alt="Main screen after Add: a green card says Saved, and the quantity is now 65"></td>
+<td><img src="docs/add-part.png" width="220" alt="Question: EX-1002-BK, quantity 100, is not in Part-DB. Add it? Yes or No"></td>
+</tr>
+<tr>
+<td>A part and its lots</td>
+<td>After <b>Add</b></td>
+<td>A supplier label that is not in Part-DB</td>
+</tr>
+<tr>
+<td><img src="docs/create-part.png" width="220" alt="Create part: category Connectors, location Drawer 2 and amount 100"></td>
+<td><img src="docs/choose-location.png" width="220" alt="Choosing a location: the drawers of Cabinet 1, with Drawer 2 marked"></td>
+<td><img src="docs/refused.png" width="220" alt="Create part after a refusal: the location is full, and a red card asks to choose another one"></td>
+</tr>
+<tr>
+<td>Create part</td>
+<td>Choosing a location</td>
+<td>Part-DB refused the location</td>
+</tr>
+</table>
+
+Taken on a PC with made-up data, without Windows Mobile's title and menu bars.
 
 ## Set up Part-DB
 
@@ -76,13 +101,30 @@ The settings are in `\Honeywell\Scanwedge.exm` on the Dolphin. Restart ScanWedge
 | a lot's own barcode, an IPN or manufacturer part number | the matching lots |
 | typed text | parts whose name contains it |
 
-If a supplier label's part is not in Part-DB, choose **Menu > Create part**. Pick a category and
+If a supplier label's part is not in Part-DB, you are asked whether to add it. Tap **Yes**, or just scan
+the next label to leave it out. After **No**, **Menu > Create part** still adds it. Pick a category and
 a location (or scan a location label), check the amount, then tap **Create**. The new part gets the
 part number from the label and one lot; add the rest, such as its description, in Part-DB.
 This needs permission to create parts.
 
+If Part-DB refuses the category or location, for example because the location is full or marked as not
+for parts, nothing is created. The screen comes back with the reason and everything you entered:
+choose or scan another one and tap **Create** again.
+
+Categories and locations are chosen one level at a time: tap an entry to open or mark it, **Up** to go back.
+**Choose** takes the path shown at the top, so a level can be chosen as well as opened.
+
+The arrow keys work too. Up and Down move through lots, entries, or the fields of Create part; Enter or Right
+opens what is marked, Left goes back, and Enter chooses an entry with none below it. Nothing is saved by a key.
+
+The lists of categories and locations are kept on the Dolphin for a day (see
+[What is kept](#what-is-kept-on-the-dolphin)). If a new one is missing, choose **Menu > Refresh lists**.
+
 Enter the amount, then tap **Count** (set the amount), **Add** or **Take**.
 Enter never saves, so you can scan the next label from either field.
+
+The card at the top is blue while the app works, green when something was saved or a test succeeded, and red for an error.
+Drag a list to scroll it.
 
 ## HTTPS
 
@@ -96,9 +138,27 @@ root in `roots.pem`, the host name, and the dates.
   to resolve that name on your Wi-Fi.
 - The server must offer TLS 1.2. A server set to TLS 1.3 only will not work.
 - Revoked certificates are not detected.
+- To connect faster, later connections continue the TLS session of an earlier one if the server
+  allows it (Apache needs `SSLSessionCache` for that). This only happens with a server whose
+  certificate was fully checked since the app started, and never after that certificate expires.
+  `log.txt` then says "session resumed".
+- An open connection is used again for 3.5 seconds, or for a little less than the server's
+  keep-alive time if it announces one, up to 30 seconds. Raising Apache's `KeepAliveTimeout`
+  from 5 to 30 saves many new connections.
 - BouncyCastle 1.x gets no more security fixes, so prefer to use this on your own network.
 
 `http://` addresses still work, but send the token unencrypted.
+
+## What is kept on the Dolphin
+
+- `list-categories.txt` and `list-storage_locations.txt`, next to the program, hold the choices for
+  Create part, so that it opens without waiting. They are loaded again after 24 hours, with
+  **Menu > Refresh lists**, when you look up a location that is not in them, and when a chosen
+  category or location no longer exists in Part-DB. They belong to one server address, do not contain the token, and can be deleted.
+- Stock is never kept: every scan, Count, Add and Take reads the current amount from the server.
+- The TLS session is kept in memory only, until the app closes.
+
+At start the app connects once in the background, without sending the token, to make the first scan faster.
 
 ## If something goes wrong
 
@@ -151,6 +211,25 @@ WMDC is no longer offered by Microsoft. On Windows 11 it worked like this:
    `SvcHostSplitDisable` = 1 under each one's key in `HKLM\SYSTEM\CurrentControlSet\Services`.
 3. Restart the PC and plug the Dolphin in again. Choose "Connect without setting up your device".
 
+## Start ScanWedge by itself, and open the app with a button
+
+`setup-device.ps1` sets this up over USB, after `build.ps1` and `deploy.ps1`:
+
+    powershell -ExecutionPolicy Bypass -File setup-device.ps1 -WhatIf
+
+| Command | Does |
+|---|---|
+| `setup-device.ps1` | adds the Start menu shortcut, and starts ScanWedge when the Dolphin starts |
+| `-ListButtons` | lists the buttons and what they do now |
+| `-Button Left -Force` | also opens the app with that button, and starts HotKeys when the Dolphin starts |
+| `-Undo` | puts back everything the script changed, from `bin\device-undo.json` |
+
+Add `-WhatIf` to only see what would change. Without `-Force`, it stops before replacing a button's
+assignment or a different shortcut. Restart the Dolphin afterwards.
+
+- The buttons are F1 to F4 and the two side buttons, Left and Right. The side buttons scan by
+  default; one that opens the app no longer does. The SCAN key is not in the list and keeps scanning.
+- According to Honeywell's manual, button assignments work only while HotKeys (Start > Power Tools) runs.
 ## Status
 
 Runs on a Dolphin 99EX and looks up parts on a real Part-DB server. Creating a part, Add and Take work there too; Count is tested only against the fake server so far.
