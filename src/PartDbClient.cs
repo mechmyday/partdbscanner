@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
+using System.Threading;
 
 namespace PartDbScanner
 {
@@ -79,10 +80,17 @@ namespace PartDbScanner
         private const int PageSize = 100;
         private readonly string _api;
         private readonly string _token;
-        private readonly HttpsConnection _https; // null for plain http
+        private HttpsConnection _https; // null for plain http
+        private HttpsConnection _ahead; // connected by Prepare(), not taken yet
+        private bool _asked; // _https was used
+        private readonly object _sync = new object(); // guards the two above
         private DateTime _serverTime;
+        private readonly Dictionary<string, KeptList> _lists = new Dictionary<string, KeptList>();
+        private bool _filesOutdated;
 
         public int TimeoutMs = 20000;
+        /// <summary>How long the category and location lists are used before they are loaded again.</summary>
+        public TimeSpan KeepLists = new TimeSpan(24, 0, 0);
 
         /// <param name="rootsFile">PEM file of trusted root certificates, used for https</param>
         public PartDbClient(string baseUrl, string token, string rootsFile)
@@ -98,6 +106,37 @@ namespace PartDbScanner
             try { uri = new Uri(_api); }
             catch (UriFormatException) { throw new PartDbException("The server address is not valid."); }
             if (uri.Scheme == "https") _https = new HttpsConnection(uri.Host, uri.Port, rootsFile);
+        }
+
+        /// <summary>
+        /// Connects in the background, as the first secure connection of a run is the slowest.
+        /// It has a connection of its own until that is ready, so a scan never waits for it.
+        /// </summary>
+        public Thread Prepare()
+        {
+            if (_https == null) return null;
+            HttpsConnection c = new HttpsConnection(_https);
+            c.TimeoutMs = TimeoutMs;
+            Thread t = new Thread(delegate()
+            {
+                try { c.Connect(); }
+                catch (Exception ex)
+                {
+                    Log.Write("Not connected ahead of time: " + ex.Message); // the first scan shows the reason
+                    return;
+                }
+                bool late;
+                lock (_sync)
+                {
+                    late = _asked;
+                    if (!late) _ahead = c;
+                }
+                if (late) c.Close();
+            });
+            t.IsBackground = true;
+            t.Priority = ThreadPriority.BelowNormal;
+            t.Start();
+            return t;
         }
 
         // ---------------------------------------------------------------- lookup
@@ -156,6 +195,8 @@ namespace PartDbScanner
         {
             LookupResult r = new LookupResult();
             object loc = Send("GET", "storage_locations/" + id, null);
+            KeptList known = Kept("storage_locations");
+            if (known != null && !known.Has(id)) ForgetLists(); // it is new
             object list = Send("GET", "parts?storage_location=" + id + "&itemsPerPage=" + PageSize, null);
             foreach (object part in Members(list)) AddRows(r, part, id);
             r.Title = LocationName(loc) + ": " + r.Rows.Count + " lots" + Truncated(list);
@@ -320,8 +361,60 @@ namespace PartDbScanner
 
         public List<Choice> Locations() { return Choices("storage_locations"); }
 
+        /// <summary>Makes the next use of the category and location lists load them from the server.</summary>
+        public void ForgetLists()
+        {
+            Log.Write("Lists forgotten");
+            _lists.Clear();
+            _filesOutdated = true; // even if they cannot be deleted
+            KeptList.Delete("categories");
+            KeptList.Delete("storage_locations");
+        }
+
+        public string RefreshLists()
+        {
+            ForgetLists();
+            return "Loaded " + Categories().Count + " categories and " + Locations().Count + " locations.";
+        }
+
+        /// <summary>The list in memory or in its file, or null if there is none or it is too old.</summary>
+        private KeptList Kept(string kind)
+        {
+            KeptList k;
+            if (!_lists.TryGetValue(kind, out k))
+            {
+                k = _filesOutdated ? null : KeptList.Read(_api, kind);
+                if (k == null) return null;
+                _lists[kind] = k;
+            }
+            // Loaded in the future: the clock was changed, so the age is unknown
+            TimeSpan age = DateTime.UtcNow - k.Loaded;
+            return age >= TimeSpan.Zero && age < KeepLists ? k : null;
+        }
+
         private List<Choice> Choices(string kind)
         {
+            KeptList k = Kept(kind);
+            if (k != null) Log.Write(kind + ": " + k.Choices.Count + " kept since " + k.Loaded.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " UTC");
+            else
+            {
+                k = new KeptList();
+                k.Loaded = DateTime.UtcNow;
+                bool complete;
+                k.Choices = LoadChoices(kind, out complete);
+                if (complete)
+                {
+                    _lists[kind] = k;
+                    k.Write(_api, kind);
+                }
+            }
+            return new List<Choice>(k.Choices); // the caller may change its copy
+        }
+
+        /// <param name="complete">false if the list is empty or some are missing, so not worth keeping</param>
+        private List<Choice> LoadChoices(string kind, out bool complete)
+        {
+            complete = false;
             List<Choice> all = new List<Choice>();
             for (int page = 1; page <= 100; page++)
             {
@@ -336,7 +429,8 @@ namespace PartDbScanner
                     if (c.Iri.Length > 0) all.Add(c);
                 }
                 // The server may allow fewer per page than asked for
-                if (members.Count == 0 || all.Count >= Total(list)) break;
+                complete = all.Count > 0 && all.Count >= Total(list);
+                if (members.Count == 0 || complete) break;
             }
             all.Sort(delegate(Choice a, Choice b) { return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
             return all;
@@ -363,7 +457,14 @@ namespace PartDbScanner
             body += ",\"partLots\":[{\"amount\":" + Barcode.Format(p.Amount)
                 + (p.Location == null ? "" : ",\"storage_location\":" + Json.Quote(p.Location.Iri)) + "}]}";
 
-            object part = Send("POST", "parts?_comment=" + Esc("Dolphin create part"), body);
+            object part;
+            try { part = Send("POST", "parts?_comment=" + Esc("Dolphin create part"), body); }
+            catch (PartDbException ex)
+            {
+                // Perhaps the category or location was deleted or changed since the lists were loaded
+                if (ex.Status == 400 || ex.Status == 404 || ex.Status == 422) ForgetLists();
+                throw;
+            }
             LookupResult r = new LookupResult();
             r.Title = Json.Str(part, "name");
             AddRows(r, part, 0);
@@ -430,6 +531,15 @@ namespace PartDbScanner
 
         private HttpReply FetchSecure(string method, string url, byte[] data)
         {
+            lock (_sync)
+            {
+                _asked = true;
+                if (_ahead != null)
+                {
+                    _https = _ahead;
+                    _ahead = null;
+                }
+            }
             _https.TimeoutMs = TimeoutMs;
             string headers = "Accept: application/ld+json\r\nUser-Agent: PartDbScanner\r\nAuthorization: Bearer " + _token + "\r\n";
             if (data != null) headers += "Content-Type: " + BodyType(method) + "\r\n";

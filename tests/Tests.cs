@@ -54,7 +54,10 @@ public static class Tests
         Ctl("chunked=1");
         Api(https);
         Ctl("chunked=0");
+        Lists("http://localhost:" + port["http"] + "/sub", https);
         Secure(https, port);
+        Sessions(https, int.Parse((string)port["https"]));
+        Ahead(https);
         LogTests();
         Console.WriteLine(_passed + " passed, " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
@@ -445,6 +448,7 @@ public static class Tests
         Check("typed text cannot", !(Fails("typed", delegate { c.Lookup("zzz"); }) is PartNotFoundException));
         Check("nor an unreadable label", !(Fails("unreadable", delegate { c.Lookup("[)>06PX1PYQ3"); }) is PartNotFoundException));
 
+        c.ForgetLists(); // those from an earlier round
         System.Collections.Generic.List<Choice> categories = c.Categories();
         Check("categories, all pages, sorted", categories.Count == 3 && categories[0].Name == "Top \u2192 Connectors" && categories[0].Id == 8
             && categories[0].Iri == "/sub/api/categories/8");
@@ -486,6 +490,123 @@ public static class Tests
         Ctl("created=");
     }
 
+    // ---------------------------------------------------------------- lists kept on the device
+
+    private static decimal Count(string what) { return Json.Num(Ctl("x=1"), what); }
+
+    /// <summary>True if the client asked the server for its categories instead of using its own copy.</summary>
+    private static bool Loads(PartDbClient c)
+    {
+        decimal before = Count("requests");
+        c.Categories();
+        return Count("requests") != before;
+    }
+
+    private static void Lists(string url, string otherUrl)
+    {
+        string file = Settings.ListFile("categories"), server = url + "/api/";
+        PartDbClient c = new PartDbClient(url, " good ", _roots);
+        c.ForgetLists();
+        Check("forgetting deletes the files", !File.Exists(file) && !File.Exists(Settings.ListFile("storage_locations")));
+        Check("lists are loaded once", Loads(c) && !Loads(c));
+        c.Categories().Clear();
+        Check("callers get a copy", c.Categories().Count == 3);
+
+        PartDbClient next = Good(url); // as after a restart
+        Check("list from the file", !Loads(next));
+        Choice first = next.Categories()[0];
+        Check("list file is complete", next.Categories().Count == 3 && first.Id == 8 && first.Iri == "/sub/api/categories/8" && first.Name == "Top \u2192 Connectors");
+        byte[] good = ReadBytes(file);
+        Check("no token in the file", Encoding.UTF8.GetString(good, 0, good.Length).IndexOf("good") < 0);
+        Check("not for another server", KeptList.Read(otherUrl + "/api/", "categories") == null && KeptList.Read(server, "categories") != null);
+
+        c.KeepLists = TimeSpan.Zero;
+        Check("old lists are loaded again", Loads(c) && Loads(c));
+        KeptList k = KeptList.Read(server, "categories");
+        k.Loaded = DateTime.UtcNow.AddHours(-23);
+        k.Write(server, "categories");
+        Check("a file of 23 hours is used", !Loads(Good(url)));
+        k.Loaded = DateTime.UtcNow.AddHours(-25);
+        k.Write(server, "categories");
+        Check("a file of 25 hours is not", Loads(Good(url)));
+        k.Loaded = DateTime.UtcNow.AddHours(1);
+        k.Write(server, "categories");
+        Check("nor one from the future", Loads(Good(url)));
+
+        bool trusted = false;
+        for (int n = 0; n < good.Length; n += 3)
+        {
+            WriteBytes(file, good, n);
+            if (KeptList.Read(server, "categories") != null) trusted = true;
+        }
+        WriteBytes(file, good, good.Length - 1);
+        Check("a half-written file is never used", !trusted && KeptList.Read(server, "categories") == null);
+        for (int n = 3; n < good.Length; n += 3) // after the byte order mark
+        {
+            byte[] bad = (byte[])good.Clone();
+            bad[n] ^= 1;
+            WriteBytes(file, bad, bad.Length);
+            if (KeptList.Read(server, "categories") != null) trusted = true;
+        }
+        Check("nor a damaged one", !trusted);
+        Check("a damaged file is replaced", Loads(Good(url)) && !Loads(Good(url)));
+        using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            c = Good(url);
+            Check("a locked file does no harm", c.Categories().Count == 3 && !Loads(c));
+            c.ForgetLists();
+            Check("nor if it cannot be deleted", Loads(c));
+        }
+        c = Good(url);
+        using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) c.ForgetLists();
+        Check("a forgotten file is not used, even if it is still there", File.Exists(file) && Loads(c));
+
+        c.ForgetLists();
+        Ctl("short=1");
+        Check("incomplete lists are not kept", Loads(c) && Loads(c) && !File.Exists(file));
+        Ctl("short=0");
+        Check("refresh", c.RefreshLists() == "Loaded 3 categories and 2 locations.");
+
+        c.Lookup("S0007");
+        Check("a known location changes nothing", !Loads(c));
+        k = KeptList.Read(server, "storage_locations");
+        k.Choices.RemoveAll(delegate(Choice x) { return x.Id == 7; });
+        k.Write(server, "storage_locations");
+        c = Good(url);
+        Check("location list without 7", c.Locations().Count == 1);
+        c.Lookup("S0007");
+        Check("a new location makes the lists load again", c.Locations().Count == 2 && Loads(c));
+
+        NewPart p = new NewPart();
+        p.Label = Barcode.Parse("[)>~06|1PNEW 2|Q1");
+        p.Category = c.Categories()[0];
+        p.Location = c.Locations()[0]; // full
+        Ctl("created=");
+        Fails("full", delegate { c.CreatePart(p); });
+        Check("a refused choice makes the lists load again", Loads(c));
+
+        Ctl("amount=10");
+        c.Lookup("L0001");
+        Ctl("amount=12");
+        Check("stock is never kept", c.Lookup("L0001").Rows[0].Amount == 12m && c.Lookup("my_code").Rows[0].Amount == 12m);
+        c.ForgetLists();
+    }
+
+    private static byte[] ReadBytes(string file)
+    {
+        using (FileStream f = new FileStream(file, FileMode.Open))
+        {
+            byte[] b = new byte[f.Length];
+            f.Read(b, 0, b.Length);
+            return b;
+        }
+    }
+
+    private static void WriteBytes(string file, byte[] data, int count)
+    {
+        using (FileStream f = new FileStream(file, FileMode.Create)) f.Write(data, 0, count);
+    }
+
     // ---------------------------------------------------------------- https only
 
     private static void Secure(string url, Hashtable port)
@@ -511,6 +632,110 @@ public static class Tests
 
         Check("ip address", Fails("ip", delegate { Good("https://127.0.0.1:" + port["https"]).TestConnection(); }).Message.IndexOf("name") > 0);
         Check("missing roots", Fails("roots", delegate { new PartDbClient(url, "good", "nope.pem").TestConnection(); }).Message.IndexOf("roots.pem") > 0);
+    }
+
+    private static int Ask(HttpsConnection c)
+    {
+        return c.Send("GET", "/sub/api/part_lots/1", "Authorization: Bearer good\r\n", null).Status;
+    }
+
+    private static void Sessions(string url, int port)
+    {
+        HttpsConnection c = new HttpsConnection("localhost", port, _roots);
+        Check("first handshake is a full one", Ask(c) == 200 && !c.Resumed);
+        for (int i = 0; i < 3; i++)
+        {
+            c.Close();
+            Check("session resumed", Ask(c) == 200 && c.Resumed);
+        }
+        HttpsConnection other = new HttpsConnection("localhost", port, _roots);
+        Check("another connection has its own full check", Ask(other) == 200 && !other.Resumed);
+        other.Close();
+
+        c.Close();
+        Ctl("next=drop");
+        Check("a server that stumbles over a session gets a full handshake", Ask(c) == 200 && !c.Resumed);
+        c.Close();
+        Check("and can resume that one", Ask(c) == 200 && c.Resumed);
+        Ctl("next=drop");
+        Fails("without a session there is no second try", delegate { Ask(new HttpsConnection("localhost", port, _roots)); });
+
+        // The certificate's dates count for resumed sessions too
+        decimal requests = Count("requests");
+        c.Close();
+        c.UtcNow = delegate { return DateTime.UtcNow.AddDays(31); };
+        Check("expired since", Fails("expired since", delegate { Ask(c); }).Message.IndexOf("clock") > 0);
+        c.UtcNow = delegate { return DateTime.UtcNow; };
+        Check("the refused session is gone", Ask(c) == 200 && !c.Resumed);
+        Check("nothing was sent meanwhile", Count("requests") == requests + 1);
+
+        // The server gets another certificate while a session is kept
+        c.Close();
+        Ctl("cert=renewed");
+        Check("a renewed certificate is checked", Ask(c) == 200 && !c.Resumed);
+        requests = Count("requests");
+        foreach (string bad in new string[] { "untrusted", "wronghost", "expired" })
+        {
+            c.Close();
+            Ctl("cert=" + bad);
+            Fails(bad + " after a good session", delegate { Ask(c); });
+            Fails(bad + " again", delegate { Ask(c); });
+            Check("no token sent to " + bad, Count("requests") == requests);
+            Ctl("cert=");
+            Check("good again after " + bad, Ask(c) == 200 && !c.Resumed);
+            requests++;
+        }
+
+        // Writes keep their rule on a resumed connection
+        c.Close();
+        Ctl("amount=10&fault=save-and-drop");
+        requests = Count("requests");
+        PartDbException lost = Fails("write on a resumed connection", delegate
+        {
+            c.Send("PATCH", "/sub/api/part_lots/1", "Authorization: Bearer good\r\nContent-Type: application/merge-patch+json\r\n", Encoding.UTF8.GetBytes("{\"amount\":11}"));
+        });
+        Check("maybe saved, and sent once", lost.OutcomeUnknown && c.Resumed && Amount() == 11m && Count("requests") == requests + 1);
+        Ctl("fault=");
+
+        // How long an idle connection is kept
+        Ask(c);
+        Check("idle time if the server says nothing", c.MaxIdleMs == 3500);
+        foreach (string s in new string[] { "5 3500", "15 13500", "9999 30000", "1 -500" })
+        {
+            Ctl("keep=" + s.Split(' ')[0]);
+            Ask(c);
+            Check("idle time for " + s, c.MaxIdleMs == int.Parse(s.Split(' ')[1]));
+        }
+        decimal connections = Count("connections");
+        Ask(c);
+        Check("not used again if the server hardly waits", Count("connections") == connections + 1);
+        Ctl("keep=");
+        c.Close();
+    }
+
+    /// <summary>The connection made at program start.</summary>
+    private static void Ahead(string url)
+    {
+        PartDbClient c = Good(url);
+        decimal connections = Count("connections"), requests = Count("requests");
+        c.Prepare().Join();
+        Check("connecting ahead asks nothing", Count("requests") == requests);
+        Check("lookup on the prepared connection", c.Lookup("L0001").Rows.Count == 1 && Count("connections") == connections + 1);
+
+        c = Good(url);
+        Ctl("next=stall");
+        c.TimeoutMs = 1000;
+        Thread t = c.Prepare();
+        for (int i = 0; i < 200 && Json.Str(Ctl("x=1"), "next").Length > 0; i++) Thread.Sleep(5);
+        Check("a stalled one holds up no scan", c.Lookup("L0001").Rows.Count == 1 && !t.Join(0));
+        t.Join();
+        Check("nor does it matter later", c.Lookup("L0001").Rows.Count == 1);
+
+        c = Good(url);
+        Ctl("next=drop");
+        c.Prepare().Join();
+        Check("a failed one does no harm", c.Lookup("L0001").Rows.Count == 1);
+        Check("none for http", Good("http://localhost:1").Prepare() == null);
     }
 
     private static void Refused(Hashtable port, string server, string reason)
