@@ -205,6 +205,7 @@ namespace PartDbScanner
                 string tap = "Tap Count, Add or Take to save " + Barcode.Format(qty) + ".";
                 StockRow row = Selected();
                 if (row == null) Say(tap, Tone.Info); else ShowStock(tap, row.PartName, row, "Qty ", Tone.Info);
+                _amount.SelectAll(); // the next scan replaces it
                 return;
             }
             // Too long or not a number: the user scanned the next label
