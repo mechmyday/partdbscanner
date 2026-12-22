@@ -11,11 +11,12 @@ namespace PartDbScanner
     /// </summary>
     public sealed class CreateForm : Form
     {
-        private readonly ComboBox _category = new ComboBox();
-        private readonly ComboBox _location = new ComboBox();
+        private readonly LevelRow _category = new LevelRow("(choose a category)", "Choose", 32);
+        private readonly LevelRow _location = new LevelRow("(no location)", "Choose", 32);
         private readonly TextBox _amount = new TextBox();
         private readonly Label _hint = new Label();
         private readonly Barcode _label;
+        private readonly Level _locations;
         private string _goodAmount = "";
 
         /// <summary>Set when the form was closed with Create.</summary>
@@ -27,9 +28,12 @@ namespace PartDbScanner
             _label = label;
             Text = "Create part";
             ControlBox = false; // Windows Mobile's OK in the corner would close it as OK, without Create()
-            Fill(_category, "(choose a category)", categories);
-            Fill(_location, "(no location)", locations);
-            Select(_category, categoryId);
+            _category.Level = Level.Tree(categories);
+            _category.Level = _category.Level.Find(categoryId) ?? _category.Level;
+            _category.Button.Click += delegate { Pick("Choose category", _category, false); };
+            _locations = Level.Tree(locations);
+            _location.Level = _locations;
+            _location.Button.Click += delegate { Pick("Choose location", _location, true); };
             _amount.TextChanged += delegate { decimal d; if (Barcode.TryAmount(_amount.Text, out d)) _goodAmount = _amount.Text; };
             _amount.KeyPress += new KeyPressEventHandler(OnAmountKey);
             if (label.Quantity.HasValue) _amount.Text = Barcode.Format(label.Quantity.Value);
@@ -48,7 +52,7 @@ namespace PartDbScanner
             Controls.Add(_category);
             Controls.Add(Caption("Category:", 20));
             Controls.Add(name);
-            _category.Dock = _location.Dock = _amount.Dock = DockStyle.Top;
+            _amount.Dock = DockStyle.Top;
 
             MainMenu menu = new MainMenu();
             MenuItem create = new MenuItem();
@@ -73,23 +77,17 @@ namespace PartDbScanner
             return l;
         }
 
-        private static void Fill(ComboBox box, string none, List<Choice> choices)
+        private void Pick(string title, LevelRow row, bool scan)
         {
-            box.DropDownStyle = ComboBoxStyle.DropDownList;
-            box.Items.Add(none);
-            foreach (Choice c in choices) box.Items.Add(c);
-            box.SelectedIndex = 0;
-        }
-
-        private static bool Select(ComboBox box, int id)
-        {
-            for (int i = 1; i < box.Items.Count; i++)
+            using (PickForm f = new PickForm(title, row.Level, row.None, scan))
             {
-                if (((Choice)box.Items[i]).Id != id) continue;
-                box.SelectedIndex = i;
-                return true;
+                if (f.ShowDialog() == DialogResult.OK)
+                {
+                    row.Level = f.Chosen;
+                    Hint("Tap Create at the bottom to save.", false);
+                }
             }
-            return false;
+            FocusOnAmount();
         }
 
         private void FocusOnAmount()
@@ -118,8 +116,9 @@ namespace PartDbScanner
             Barcode b = Barcode.Parse(text);
             if (b.Kind == BarcodeKind.Location)
             {
-                bool found = Select(_location, b.Id);
-                Hint(found ? "Location set." : "This location is not in Part-DB.", !found);
+                Level found = _locations.Find(b.Id);
+                if (found != null) _location.Level = found;
+                Hint(found != null ? "Location set." : "This location is not in Part-DB.", found == null);
             }
             else if (Barcode.TryAmount(text, out d)) Hint("Tap Create to save.", false);
             else Hint("Not a location label or an amount.", true);
@@ -131,7 +130,7 @@ namespace PartDbScanner
         {
             Log.Write("Create part: Create tapped");
             decimal amount;
-            Choice category = _category.SelectedItem as Choice;
+            Choice category = _category.Level.Choice;
             if (category == null) { Hint("Choose a category.", true); return; }
             if (!Barcode.TryAmount(_amount.Text, out amount))
             {
@@ -142,7 +141,7 @@ namespace PartDbScanner
             Result = new NewPart();
             Result.Label = _label;
             Result.Category = category;
-            Result.Location = _location.SelectedItem as Choice;
+            Result.Location = _location.Level.Choice;
             Result.Amount = amount;
             DialogResult = DialogResult.OK;
         }
