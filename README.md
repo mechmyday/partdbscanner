@@ -76,7 +76,8 @@ The settings are in `\Honeywell\Scanwedge.exm` on the Dolphin. Restart ScanWedge
 | a lot's own barcode, an IPN or manufacturer part number | the matching lots |
 | typed text | parts whose name contains it |
 
-If a supplier label's part is not in Part-DB, choose **Menu > Create part**. Pick a category and
+If a supplier label's part is not in Part-DB, you are asked whether to add it. Tap **Yes**, or just scan
+the next label to leave it out. After **No**, **Menu > Create part** still adds it. Pick a category and
 a location (or scan a location label), check the amount, then tap **Create**. The new part gets the
 part number from the label and one lot; add the rest, such as its description, in Part-DB.
 This needs permission to create parts.

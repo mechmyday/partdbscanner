@@ -32,6 +32,7 @@ namespace PartDbScanner
         private PartDbClient _client; // kept, so that its connection can be used again
         private Barcode _unknown; // the supplier label that was not found, if it was the last scan
         private PartRefusedException _refused; // the last try to create it, if Part-DB refused that
+        private AddForm _asking; // open now
         private int _categoryId; // chosen last, as the next one is often the same
         private bool _busy;
         private bool _filling;
@@ -219,6 +220,7 @@ namespace PartDbScanner
         private void LookUp(string code)
         {
             if (_busy || code.Trim().Length == 0) return;
+            if (_asking != null) _asking.DialogResult = DialogResult.No; // scanned here while the question was opening
             SetUnknown(null);
             Settings setup = Settings.FromSetupCode(code);
             if (setup != null) { UseSetupCode(setup); return; }
@@ -312,25 +314,49 @@ namespace PartDbScanner
             _create.Enabled = label != null;
         }
 
+        /// <summary>Runs something that opens a form, after the thread whose result led to it has ended.</summary>
+        private void Later(EventHandler action)
+        {
+            System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+            t.Interval = 1;
+            t.Tick += delegate
+            {
+                t.Enabled = false;
+                t.Dispose();
+                if (!_busy && !_closed) action(null, null);
+            };
+            t.Enabled = true;
+        }
+
+        /// <param name="before">what the scan line showed when the label was not found</param>
+        private void AskToAdd(Barcode label, string before)
+        {
+            if (_unknown != label || _scan.Text != before) return; // the next scan has started
+            DialogResult answer;
+            string next;
+            using (_asking = new AddForm(label))
+            {
+                answer = _asking.ShowDialog();
+                next = _asking.Scanned;
+            }
+            _asking = null;
+            Log.Write("Add it? " + (next.Length > 0 ? "Next scan" : answer.ToString()));
+            if (_busy || _closed) return;
+            if (answer == DialogResult.Yes) { AskNewPart(); return; }
+            FocusOn(_scan);
+            if (next.Length == 0) return;
+            if (_scan.Text != before) next = _scan.Text + next; // its start was typed here
+            _scan.Text = next;
+            LookUp(next);
+        }
+
         private void AskNewPart()
         {
             Barcode label = _unknown;
             if (_busy || label == null) return;
             Run("Loading categories...",
                 delegate { return new List<Choice>[] { Client().Categories(), Client().Locations() }; },
-                delegate(object o)
-                {
-                    // Opened by a timer, so that the thread that loaded the lists can end first
-                    System.Windows.Forms.Timer open = new System.Windows.Forms.Timer();
-                    open.Interval = 1;
-                    open.Tick += delegate
-                    {
-                        open.Enabled = false;
-                        open.Dispose();
-                        if (!_busy && !_closed) ShowNewPart(label, (List<Choice>[])o);
-                    };
-                    open.Enabled = true;
-                });
+                delegate(object o) { Later(delegate { ShowNewPart(label, (List<Choice>[])o); }); });
         }
 
         private void ShowNewPart(Barcode label, List<Choice>[] lists)
@@ -469,6 +495,11 @@ namespace PartDbScanner
             if (known != null) Log.Write("Shown: " + text);
             else Log.Error("unexpected", error);
             Say(text, true);
+            if (missing != null)
+            {
+                string scanned = _scan.Text;
+                Later(delegate { AskToAdd(missing.Label, scanned); });
+            }
             PartRefusedException refused = error as PartRefusedException;
             if (refused != null)
             {
