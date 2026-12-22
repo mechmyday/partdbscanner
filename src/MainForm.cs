@@ -18,12 +18,14 @@ namespace PartDbScanner
 
         private readonly TextBox _scan = new TextBox();
         private readonly Panel _top = new Panel();
-        private readonly Button _clear = new Button();
-        private readonly Label _status = new Label();
-        private readonly ListView _list = new ListView();
-        private readonly Panel _bottom = new Panel();
+        private readonly Field _scanField;
+        private readonly TapButton _clear = new TapButton("X", Ui.Blue, Color.White);
+        private readonly Card _status = new Card(84, 6);
+        private readonly RowList _list = new RowList();
+        private readonly Panel _actions = new Panel();
         private readonly TextBox _amount = new TextBox();
-        private readonly Button[] _buttons = new Button[3];
+        private readonly Field _amountField;
+        private readonly TapButton[] _buttons = new TapButton[3];
         private readonly MenuItem _find = new MenuItem();
         private readonly MenuItem _menu = new MenuItem();
         private readonly MenuItem _create = new MenuItem();
@@ -35,51 +37,49 @@ namespace PartDbScanner
         private AddForm _asking; // open now
         private int _categoryId; // chosen last, as the next one is often the same
         private bool _busy;
-        private bool _filling;
         private bool _closed;
 
         public MainForm()
         {
             Text = "Part-DB";
 
-            _list.View = View.Details;
-            _list.FullRowSelect = true;
-            _list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-            AddColumn("Part", HorizontalAlignment.Left);
-            AddColumn("Location", HorizontalAlignment.Left);
-            AddColumn("Qty", HorizontalAlignment.Right);
-            _list.Dock = DockStyle.Fill;
-            _list.SelectedIndexChanged += delegate { if (!_filling && Selected() != null) FocusOn(_amount); };
-
-            _status.Dock = DockStyle.Top;
-            _status.Height = Ui.Px(this, 46);
-            _status.Font = new Font("Tahoma", 10F, FontStyle.Bold);
+            _list.Tapped += delegate { Tapped(); };
 
             // The scan line, with X at its end to clear it
+            _top.BackColor = Ui.Ink;
             _top.Dock = DockStyle.Top;
-            _top.Height = _scan.Height;
-            _scan.Dock = DockStyle.Fill;
+            _top.Height = Ui.Px(this, 38);
+            _scanField = new Field(_scan, "", 11);
             _scan.KeyPress += new KeyPressEventHandler(OnScanKey);
-            _clear.Text = "X";
-            _clear.Dock = DockStyle.Right;
-            _clear.Width = Ui.Px(this, 24);
             _clear.Click += delegate { _scan.Text = ""; FocusOn(_scan); };
-            _top.Controls.Add(_scan);
+            _top.Controls.Add(_scanField);
             _top.Controls.Add(_clear);
+            Panel beam = new Panel();
+            beam.BackColor = Ui.Beam;
+            beam.Dock = DockStyle.Bottom;
+            beam.Height = Ui.Px(this, 2);
+            _top.Controls.Add(beam);
 
-            _bottom.Dock = DockStyle.Bottom;
-            _bottom.Height = Ui.Px(this, 38);
+            // Above the list, where the keyboard panel does not cover it
+            _actions.BackColor = Ui.Page;
+            _actions.Dock = DockStyle.Top;
+            _actions.Height = Ui.Px(this, 46);
+            _amountField = new Field(_amount, "", 12);
             _amount.KeyPress += new KeyPressEventHandler(OnAmountKey);
-            _bottom.Controls.Add(_amount);
-            AddButton(0, "Count", StockAction.Count);
-            AddButton(1, "Add", StockAction.Add);
-            AddButton(2, "Take", StockAction.Take);
-            _bottom.Resize += delegate { LayoutBottom(); };
+            _actions.Controls.Add(_amountField);
+            AddButton(0, "Count", Ui.Blue, StockAction.Count);
+            AddButton(1, "Add", Ui.Green, StockAction.Add);
+            AddButton(2, "Take", Ui.Orange, StockAction.Take);
+            _top.Resize += delegate { LayOut(); };
+            _actions.Resize += delegate { LayOut(); };
 
+            // Docked controls stack in reverse order of adding
             Controls.Add(_list);
-            Controls.Add(_bottom);
+            Controls.Add(_actions);
             Controls.Add(_status);
             Controls.Add(_top);
+            _top.TabIndex = 0; // the scan line has the focus first
+            _actions.TabIndex = 1;
 
             MainMenu main = new MainMenu();
             _find.Text = "Find";
@@ -92,7 +92,7 @@ namespace PartDbScanner
             AddMenu("Test connection", delegate { TestConnection(); });
             AddMenu("Refresh lists", delegate
             {
-                Run("Loading categories and locations...", delegate { return Client().RefreshLists(); }, delegate(object o) { Say((string)o, false); });
+                Run("Loading categories and locations...", delegate { return Client().RefreshLists(); }, delegate(object o) { Say((string)o, Tone.Good); });
             });
             AddMenu("Settings", delegate { EditSettings(); });
             AddMenu("Where is the log?", delegate { MessageBox.Show(Settings.LogFile, "Log file"); });
@@ -101,36 +101,26 @@ namespace PartDbScanner
             main.MenuItems.Add(_menu);
             Menu = main;
 
-            _list.Resize += delegate { SizeColumns(); };
             Closed += delegate { _closed = true; };
             Load += delegate { Start(); };
         }
 
         private void Start()
         {
-            LayoutBottom();
-            SizeColumns();
+            LayOut();
             try { _settings = Settings.Load(); }
             catch (Exception ex)
             {
                 Log.Error("settings.txt", ex);
                 MessageBox.Show("Cannot read settings.txt: " + ex.Message, Text);
             }
-            Say(_settings.Complete ? "Scan a lot, part, location or supplier label." : "Open Menu > Settings first.", false);
+            Say(_settings.Complete ? "Scan a lot, part, location or supplier label." : "Open Menu > Settings first.", Tone.Info);
             FocusOn(_scan);
             try { if (_settings.Complete) Client().Prepare(); }
             catch (PartDbException) { } // a wrong address, shown at the first scan
         }
 
         // ---------------------------------------------------------------- layout
-
-        private void AddColumn(string title, HorizontalAlignment align)
-        {
-            ColumnHeader h = new ColumnHeader();
-            h.Text = title;
-            h.TextAlign = align;
-            _list.Columns.Add(h);
-        }
 
         private void AddMenu(string text, EventHandler onClick)
         {
@@ -140,30 +130,24 @@ namespace PartDbScanner
             _menu.MenuItems.Add(m);
         }
 
-        private void AddButton(int i, string text, StockAction action)
+        private void AddButton(int i, string text, Color color, StockAction action)
         {
-            Button b = new Button();
-            b.Text = text;
+            TapButton b = new TapButton(text, color, Color.White);
             b.Click += delegate { Change(action); };
             _buttons[i] = b;
-            _bottom.Controls.Add(b);
+            _actions.Controls.Add(b);
         }
 
-        private void LayoutBottom()
+        private void LayOut()
         {
-            int gap = Ui.Px(this, 3);
-            int w = (_bottom.ClientSize.Width - 5 * gap) / 4;
-            int h = _bottom.ClientSize.Height - 2 * gap;
-            _amount.Bounds = new Rectangle(gap, gap + (h - _amount.Height) / 2, w, _amount.Height);
-            for (int i = 0; i < 3; i++) _buttons[i].Bounds = new Rectangle(gap + (i + 1) * (w + gap), gap, w, h);
-        }
+            int gap = Ui.Px(this, 5), h = _top.ClientSize.Height - Ui.Px(this, 2) - 2 * gap;
+            _clear.Bounds = new Rectangle(_top.ClientSize.Width - gap - h, gap, h, h);
+            _scanField.Bounds = new Rectangle(gap, gap, _clear.Left - 2 * gap, h);
 
-        private void SizeColumns()
-        {
-            int w = _list.ClientSize.Width - Ui.Px(this, 16); // leave room for the scroll bar
-            _list.Columns[0].Width = w * 42 / 100;
-            _list.Columns[1].Width = w * 36 / 100;
-            _list.Columns[2].Width = w * 22 / 100;
+            int w = (_actions.ClientSize.Width - 5 * gap) * 23 / 100;
+            h = _actions.ClientSize.Height - 2 * gap;
+            _amountField.Bounds = new Rectangle(gap, gap, _actions.ClientSize.Width - 5 * gap - 3 * w, h);
+            for (int i = 0; i < 3; i++) _buttons[i].Bounds = new Rectangle(_amountField.Right + gap + i * (w + gap), gap, w, h);
         }
 
         private static void FocusOn(TextBox t)
@@ -172,10 +156,22 @@ namespace PartDbScanner
             t.SelectAll(); // so that the next scan replaces what is there
         }
 
-        private void Say(string text, bool error)
+        private void Say(string text, Tone tone)
         {
-            _status.ForeColor = error ? Color.Firebrick : SystemColors.WindowText;
-            _status.Text = text;
+            _status.Clear(tone);
+            _status.Add(text, 14, true);
+            _status.Fit();
+        }
+
+        /// <summary>Shows a part with its location and amount.</summary>
+        /// <param name="above">a line above it, or empty</param>
+        private void ShowStock(string above, string name, StockRow row, string qtyLabel, Tone tone)
+        {
+            _status.Clear(tone);
+            if (above.Length > 0) _status.Add(above, 9, false);
+            _status.Add(name, 13, true);
+            _status.SetStock(row.Location, qtyLabel, QtyText(row));
+            _status.Fit();
         }
 
         // ---------------------------------------------------------------- input
@@ -206,7 +202,9 @@ namespace PartDbScanner
             if (text.Trim().Length == 0) return;
             if (text.Trim().Length <= 6 && Barcode.TryAmount(text, out qty))
             {
-                Say("Tap Count, Add or Take to save " + Barcode.Format(qty) + ".", false);
+                string tap = "Tap Count, Add or Take to save " + Barcode.Format(qty) + ".";
+                StockRow row = Selected();
+                if (row == null) Say(tap, Tone.Info); else ShowStock(tap, row.PartName, row, "Qty ", Tone.Info);
                 return;
             }
             // Too long or not a number: the user scanned the next label
@@ -229,32 +227,48 @@ namespace PartDbScanner
                 // Never look it up: that would send the token in it to the server
                 _scan.Text = "";
                 Log.Write("Unreadable setup code");
-                Say("This setup code is not valid. Make a new one.", true);
+                Say("This setup code is not valid. Make a new one.", Tone.Bad);
                 return;
             }
             // Clear at once, so that a failed lookup cannot leave the old part selected
-            _list.Items.Clear();
+            _list.Clear();
             _amount.Text = "";
-            Run("Looking up...", delegate { return Client().Lookup(code); }, delegate(object o) { Show((LookupResult)o); });
+            Run("Looking up...", delegate { return Client().Lookup(code); }, delegate(object o) { Show((LookupResult)o, Tone.Info); });
         }
 
-        private void Show(LookupResult r)
+        private void Show(LookupResult r, Tone tone)
         {
-            _filling = true;
+            // The part is named above, unless there are several
+            bool onePart = r.Rows.Count > 0 && r.Title.EndsWith(r.Rows[0].PartName);
+            foreach (StockRow row in r.Rows) onePart &= row.PartId == r.Rows[0].PartId;
+            List<Row> rows = new List<Row>();
             foreach (StockRow row in r.Rows)
             {
-                ListViewItem item = new ListViewItem(row.PartName);
-                item.SubItems.Add(row.Location);
-                item.SubItems.Add(QtyText(row));
-                item.Tag = row;
-                _list.Items.Add(item);
+                Row line = new Row();
+                if (onePart) Ui.SplitPath(row.Location, out line.Below, out line.Text);
+                else
+                {
+                    line.Text = row.PartName;
+                    if (!r.Title.StartsWith(row.Location + ": ")) line.Below = row.Location; // not the scanned one
+                }
+                line.Right = QtyText(row);
+                line.Tag = row;
+                rows.Add(line);
             }
-            if (r.Rows.Count == 1) _list.Items[0].Selected = true;
-            _filling = false;
+            _list.Show(rows);
 
-            string hint = r.Rows.Count == 1 ? "\n" + r.Rows[0].Location + "   Qty " + QtyText(r.Rows[0])
-                : r.Rows.Count > 1 ? "\nTap a line to choose a lot." : "";
-            Say(r.Title + hint, false);
+            if (rows.Count == 1)
+            {
+                _list.Selected = rows[0];
+                ShowStock(onePart ? "" : r.Title, onePart ? r.Title : r.Rows[0].PartName, r.Rows[0], "Qty ", tone);
+            }
+            else
+            {
+                _status.Clear(tone);
+                _status.Add(r.Title, 13, true);
+                if (rows.Count > 1) _status.Add("Tap a line to choose a lot.", 10, false);
+                _status.Fit();
+            }
             if (r.Quantity.HasValue) _amount.Text = Barcode.Format(r.Quantity.Value);
             FocusOn(r.Rows.Count == 1 ? _amount : _scan);
         }
@@ -265,32 +279,41 @@ namespace PartDbScanner
             return row.AmountUnknown ? "?" : Barcode.Format(row.Amount);
         }
 
-        private ListViewItem Selected()
+        private StockRow Selected()
         {
-            return _list.SelectedIndices.Count == 0 ? null : _list.Items[_list.SelectedIndices[0]];
+            return _list.Selected == null ? null : (StockRow)_list.Selected.Tag;
+        }
+
+        private void Tapped()
+        {
+            if (_busy) return;
+            _list.Selected = _list.TappedRow;
+            StockRow row = Selected();
+            ShowStock("", row.PartName, row, "Qty ", Tone.Info);
+            FocusOn(_amount);
         }
 
         private void Change(StockAction action)
         {
             if (_busy) return;
-            ListViewItem item = Selected();
+            Row item = _list.Selected;
             if (item == null)
             {
-                Say("Scan something or tap a line first.", true);
+                Say("Scan something or tap a line first.", Tone.Bad);
                 FocusOn(_scan);
                 return;
             }
             StockRow row = (StockRow)item.Tag;
             if (row.LotId == 0)
             {
-                Say("This part has no lot yet. Create one in Part-DB.", true);
+                Say("This part has no lot yet. Create one in Part-DB.", Tone.Bad);
                 FocusOn(_scan);
                 return;
             }
             decimal qty;
             if (!Barcode.TryAmount(_amount.Text, out qty))
             {
-                Say("Enter the amount as plain digits, like 25 or 1.5", true);
+                Say("Enter the amount as plain digits, like 25 or 1.5", Tone.Bad);
                 FocusOn(_amount);
                 return;
             }
@@ -300,9 +323,10 @@ namespace PartDbScanner
                 {
                     StockRow saved = (StockRow)o;
                     item.Tag = saved;
-                    item.SubItems[2].Text = QtyText(saved);
+                    item.Right = QtyText(saved);
+                    _list.Arrange();
                     _amount.Text = "";
-                    Say("Saved: " + saved.PartName + "\nQty now " + QtyText(saved), false);
+                    ShowStock("", "Saved: " + saved.PartName, saved, "Now ", Tone.Good);
                     FocusOn(_scan);
                 });
         }
@@ -369,7 +393,7 @@ namespace PartDbScanner
                 Log.Memory("Create part: closed with " + answer);
                 if (answer != DialogResult.OK || f.Result == null)
                 {
-                    Say("Not created.", false);
+                    Say("Not created.", Tone.Info);
                     FocusOn(_scan);
                     return;
                 }
@@ -382,13 +406,13 @@ namespace PartDbScanner
                 SetUnknown(null);
                 LookupResult r = (LookupResult)made;
                 r.Title = "Created: " + r.Title;
-                Show(r); // leaves the amount empty: the label's quantity is in stock already
+                Show(r, Tone.Good); // leaves the amount empty: the label's quantity is in stock already
             });
         }
 
         private void TestConnection()
         {
-            Run("Connecting...", delegate { return Client().TestConnection(); }, delegate(object o) { Say((string)o, false); });
+            Run("Connecting...", delegate { return Client().TestConnection(); }, delegate(object o) { Say((string)o, Tone.Good); });
         }
 
         /// <summary>
@@ -402,7 +426,7 @@ namespace PartDbScanner
             try { new PartDbClient(setup.Url, setup.Token, Settings.RootsFile); } // checks the address
             catch (PartDbException ex)
             {
-                Say("Setup code not used: " + ex.Message, true);
+                Say("Setup code not used: " + ex.Message, Tone.Bad);
                 FocusOn(_scan);
                 return;
             }
@@ -412,7 +436,7 @@ namespace PartDbScanner
             if (answer != DialogResult.Yes)
             {
                 Log.Write("Setup code not used");
-                Say("Setup code not used.", false);
+                Say("Setup code not used.", Tone.Info);
                 FocusOn(_scan);
                 return;
             }
@@ -420,7 +444,7 @@ namespace PartDbScanner
             catch (Exception ex)
             {
                 Log.Error("settings.txt", ex);
-                Say("Could not save settings.txt: " + ex.Message, true);
+                Say("Could not save settings.txt: " + ex.Message, Tone.Bad);
                 FocusOn(_scan);
                 return;
             }
@@ -455,7 +479,7 @@ namespace PartDbScanner
         {
             if (_busy) return;
             SetBusy(true);
-            Say(message, false);
+            Say(message, Tone.Busy);
             Thread t = new Thread(delegate()
             {
                 object result = null;
@@ -482,7 +506,7 @@ namespace PartDbScanner
             if (known != null && known.OutcomeUnknown)
             {
                 // Repeating an Add that did arrive would book it twice
-                _list.Items.Clear();
+                _list.Clear();
                 _amount.Text = "";
                 text += "\nThe change MAY be saved. Scan again to check.";
             }
@@ -494,7 +518,7 @@ namespace PartDbScanner
             }
             if (known != null) Log.Write("Shown: " + text);
             else Log.Error("unexpected", error);
-            Say(text, true);
+            Say(text, Tone.Bad);
             if (missing != null)
             {
                 string scanned = _scan.Text;
@@ -512,7 +536,7 @@ namespace PartDbScanner
         {
             _busy = busy;
             _scan.Enabled = _clear.Enabled = _amount.Enabled = _list.Enabled =_find.Enabled = _menu.Enabled = !busy;
-            foreach (Button b in _buttons) b.Enabled = !busy;
+            foreach (TapButton b in _buttons) b.Enabled = !busy;
         }
     }
 

@@ -19,13 +19,18 @@ namespace PartDbScanner
             _url.Text = settings.Url.Length > 0 ? settings.Url : "https://";
             _token.Text = settings.Token;
 
-            // Docked controls stack in reverse order of adding
-            Controls.Add(_token);
-            Controls.Add(Caption("API token (Edit scope), or scan a setup code:"));
-            Controls.Add(_url);
-            Controls.Add(Caption("Part-DB address:"));
-            _url.Dock = DockStyle.Top;
-            _token.Dock = DockStyle.Top;
+            Field url = new Field(_url, "Part-DB address", 10), token = new Field(_token, "Token (Edit scope), or scan a setup code", 10);
+            Controls.Add(url);
+            Controls.Add(token);
+            BackColor = Ui.Page;
+            int gap = Ui.Px(this, 6);
+            EventHandler layOut = delegate
+            {
+                url.Bounds = new Rectangle(gap, gap, ClientSize.Width - 2 * gap, url.Height);
+                token.Bounds = new Rectangle(gap, url.Bottom + gap, url.Width, token.Height);
+            };
+            Resize += layOut;
+            Load += layOut;
 
             MainMenu menu = new MainMenu();
             MenuItem save = new MenuItem();
@@ -37,15 +42,6 @@ namespace PartDbScanner
             menu.MenuItems.Add(save);
             menu.MenuItems.Add(cancel);
             Menu = menu;
-        }
-
-        private Label Caption(string text)
-        {
-            Label l = new Label();
-            l.Text = text;
-            l.Dock = DockStyle.Top;
-            l.Height = Ui.Px(this, 20);
-            return l;
         }
 
         private void OnSave(object sender, EventArgs e)
@@ -68,15 +64,6 @@ namespace PartDbScanner
             catch (PartDbException ex) { MessageBox.Show(ex.Message, "Settings"); }
             catch (IOException ex) { MessageBox.Show("Could not save: " + ex.Message, "Settings"); }
             catch (UnauthorizedAccessException ex) { MessageBox.Show("Could not save: " + ex.Message, "Settings"); }
-        }
-    }
-
-    public static class Ui
-    {
-        /// <summary>Converts 96-dpi units to pixels; the Dolphin's VGA screen is 192 dpi.</summary>
-        public static int Px(Control c, int units)
-        {
-            using (Graphics g = c.CreateGraphics()) return (int)(units * g.DpiX / 96f);
         }
     }
 }

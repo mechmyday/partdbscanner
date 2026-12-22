@@ -1,7 +1,32 @@
-# Part-DB scanner for the Honeywell Dolphin 99EX
+# <img src="docs/icon.png" width="40" alt=""> Part-DB scanner for the Honeywell Dolphin 99EX
 
 A native Windows Mobile app (C#, .NET Compact Framework 3.5) that looks up parts
 in Part-DB by barcode and counts, adds or takes stock through the REST API.
+
+<table>
+<tr>
+<td><img src="docs/part-found.png" width="220" alt="Main screen: the part NE555P timer in Drawer 4 with quantity 40, the buttons Count, Add and Take, and a list of its three lots"></td>
+<td><img src="docs/saved.png" width="220" alt="Main screen after Add: a green card says Saved, and the quantity is now 65"></td>
+<td><img src="docs/add-part.png" width="220" alt="Question: EX-1002-BK, quantity 100, is not in Part-DB. Add it? Yes or No"></td>
+</tr>
+<tr>
+<td>A part and its lots</td>
+<td>After <b>Add</b></td>
+<td>A supplier label that is not in Part-DB</td>
+</tr>
+<tr>
+<td><img src="docs/create-part.png" width="220" alt="Create part: category Connectors, location Drawer 2 and amount 100"></td>
+<td><img src="docs/choose-location.png" width="220" alt="Choosing a location: the drawers of Cabinet 1, with Drawer 2 marked"></td>
+<td><img src="docs/refused.png" width="220" alt="Create part after a refusal: the location is full, and a red card asks to choose another one"></td>
+</tr>
+<tr>
+<td>Create part</td>
+<td>Choosing a location</td>
+<td>Part-DB refused the location</td>
+</tr>
+</table>
+
+Taken on a PC with made-up data, without Windows Mobile's title and menu bars.
 
 ## Set up Part-DB
 
@@ -94,6 +119,9 @@ The lists of categories and locations are kept on the Dolphin for a day (see
 
 Enter the amount, then tap **Count** (set the amount), **Add** or **Take**.
 Enter never saves, so you can scan the next label from either field.
+
+The card at the top is blue while the app works, green when something was saved or a test succeeded, and red for an error.
+Drag a list to scroll it.
 
 ## HTTPS
 

@@ -24,22 +24,28 @@ namespace PartDbScanner
             _keys.Bounds = new Rectangle(-100, 0, 50, 20);
             _keys.KeyPress += new KeyPressEventHandler(OnKey);
 
-            Label question = new Label();
-            question.Text = Question(label);
-            question.Font = new Font("Tahoma", 10F, FontStyle.Bold);
+            Card question = new Card(0, 6);
+            string[] text = Question(label).Split('\n'); // the second line is the part number
+            for (int i = 0; i < text.Length; i++) question.Add(text[i], i == 1 ? 16 : 11, i > 0);
             question.Dock = DockStyle.Fill;
 
             Panel bottom = new Panel();
+            bottom.BackColor = Color.White;
             bottom.Dock = DockStyle.Bottom;
             bottom.Height = Ui.Px(this, 64);
-            TapButton yes = new TapButton("Yes"), no = new TapButton("No");
+            TapButton yes = new TapButton("Yes", Ui.Green, Color.White), no = new TapButton("No", Ui.Pale, Ui.Ink);
             yes.Click += delegate { DialogResult = DialogResult.Yes; };
             no.Click += delegate { DialogResult = DialogResult.No; };
-            yes.Dock = DockStyle.Left;
-            no.Dock = DockStyle.Fill;
             bottom.Controls.Add(no);
             bottom.Controls.Add(yes);
-            bottom.Resize += delegate { yes.Width = bottom.ClientSize.Width / 2; };
+            int gap = Ui.Px(this, 6);
+            EventHandler layOut = delegate
+            {
+                int w = (bottom.ClientSize.Width - 3 * gap) / 2, h = bottom.ClientSize.Height - 2 * gap;
+                yes.Bounds = new Rectangle(gap, gap, w, h);
+                no.Bounds = new Rectangle(2 * gap + w, gap, w, h);
+            };
+            bottom.Resize += layOut;
 
             Controls.Add(_keys);
             Controls.Add(question);
@@ -55,7 +61,7 @@ namespace PartDbScanner
             menu.MenuItems.Add(add);
             menu.MenuItems.Add(leave);
             Menu = menu;
-            Load += delegate { yes.Width = bottom.ClientSize.Width / 2; _keys.Focus(); };
+            Load += delegate { layOut(null, null); question.Fit(); _keys.Focus(); };
         }
 
         public static string Question(Barcode label)
@@ -96,35 +102,6 @@ namespace PartDbScanner
             string scan = _text.ToString();
             _text.Length = 0;
             return scan.Trim().Length == 0 ? null : scan;
-        }
-    }
-
-    /// <summary>A button that never takes the focus, so that no key can press it.</summary>
-    public sealed class TapButton : Panel
-    {
-        public TapButton(string text)
-        {
-            Text = text;
-            Font = new Font("Tahoma", 12F, FontStyle.Bold);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            int gap = Ui.Px(this, 4);
-            Rectangle r = new Rectangle(gap, gap, ClientSize.Width - 2 * gap, ClientSize.Height - 2 * gap);
-            using (Brush back = new SolidBrush(SystemColors.Control)) e.Graphics.FillRectangle(back, r);
-            using (Pen edge = new Pen(SystemColors.ControlText)) e.Graphics.DrawRectangle(edge, r);
-            using (Brush ink = new SolidBrush(SystemColors.ControlText))
-            {
-                SizeF size = e.Graphics.MeasureString(Text, Font);
-                e.Graphics.DrawString(Text, Font, ink, (ClientSize.Width - size.Width) / 2, (ClientSize.Height - size.Height) / 2);
-            }
-        }
-
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e);
-            Invalidate();
         }
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -14,14 +15,11 @@ namespace PartDbScanner
         public const string NotListed = "Location not in the list. If it is new: main screen, Menu > Refresh lists.";
 
         private readonly LevelRow _at;
-        private readonly ListView _list = new ListView();
-        private readonly TextBox _keys = new TextBox(); // out of sight, holds the focus so that scans do not reach the list
-        private readonly Timer _tapped = new Timer();
+        private readonly RowList _list = new RowList();
+        private readonly TextBox _keys = new TextBox(); // out of sight, holds the focus and takes the scans
         private readonly bool _scan;
         private Level _level; // the one whose children are listed
         private string _typed = "";
-        private ListViewItem _marked;
-        private bool _filling;
 
         public Level Chosen { get { return _at.Level; } }
 
@@ -33,38 +31,13 @@ namespace PartDbScanner
             Text = title;
             ControlBox = false; // Windows Mobile's OK in the corner would choose
             _scan = scan;
-            _at = new LevelRow(none, "Up", 60); // four lines, so that a tap seldom moves the list
+            _at = new LevelRow("Selected", none, "Up", 62); // room for a long path, so that a tap seldom moves the list
             _at.Button.Click += delegate { Open(_level.Parent, _level); };
 
-            _list.View = View.Details;
-            _list.FullRowSelect = true;
-            _list.HeaderStyle = ColumnHeaderStyle.None;
-            _list.Font = new Font("Tahoma", 10F, FontStyle.Regular);
-            _list.Dock = DockStyle.Fill;
-            _list.Columns.Add(new ColumnHeader());
-            _list.Columns.Add(new ColumnHeader());
-            // The rows get as high as the images, so an empty one makes them fit a finger
-            ImageList rows = new ImageList();
-            rows.ImageSize = new Size(1, Ui.Px(this, 28));
-            Bitmap empty = new Bitmap(rows.ImageSize.Width, rows.ImageSize.Height);
-            using (Graphics g = Graphics.FromImage(empty)) g.Clear(SystemColors.Window);
-            rows.Images.Add(empty);
-            _list.SmallImageList = rows;
-            _list.SelectedIndexChanged += delegate { Tapped(); };
-            _list.Resize += delegate { SizeColumns(); };
+            _list.Tapped += delegate { Tapped((Level)_list.TappedRow.Tag); };
 
             _keys.Bounds = new Rectangle(-100, 0, 50, 20);
             _keys.KeyPress += new KeyPressEventHandler(OnKey);
-            _list.KeyPress += new KeyPressEventHandler(OnKey);
-
-            // The list cannot be filled again, or lose the focus, while it is still handling the tap
-            _tapped.Interval = 1;
-            _tapped.Tick += delegate
-            {
-                _tapped.Enabled = false;
-                if (_at.Level != _level && _at.Level.Children.Count > 0) Open(_at.Level, null); else _keys.Focus();
-            };
-            Closed += delegate { _tapped.Enabled = false; };
 
             Controls.Add(_keys); // first, so that it starts with the focus
             Controls.Add(_list);
@@ -80,14 +53,7 @@ namespace PartDbScanner
             menu.MenuItems.Add(choose);
             menu.MenuItems.Add(cancel);
             Menu = menu;
-            Load += delegate { SizeColumns(); GoTo(start); };
-        }
-
-        private void SizeColumns()
-        {
-            int arrow = Ui.Px(this, 24);
-            _list.Columns[1].Width = arrow;
-            _list.Columns[0].Width = _list.ClientSize.Width - arrow - Ui.Px(this, 20); // leave room for the scroll bar
+            Load += delegate { GoTo(start); };
         }
 
         private void GoTo(Level l)
@@ -102,45 +68,43 @@ namespace PartDbScanner
         /// <summary>Lists what is in a level, scrolled to one entry, which is marked if it has none below it.</summary>
         private void Open(Level level, Level show)
         {
-            _filling = true;
             _level = level;
             _at.Level = level;
-            _list.BeginUpdate();
-            _list.Items.Clear();
-            _marked = null;
+            _at.Button.Enabled = level.Parent != null;
+            List<Row> rows = new List<Row>();
             foreach (Level l in level.Children)
             {
-                ListViewItem item = new ListViewItem(l.Name);
-                item.SubItems.Add(l.Children.Count > 0 ? ">" : "");
-                item.Tag = l;
-                _list.Items.Add(item);
+                Row row = new Row();
+                row.Text = l.Name;
+                row.Opens = l.Children.Count > 0;
+                row.Tag = l;
+                rows.Add(row);
             }
-            _list.EndUpdate();
+            _list.Show(rows);
             int i = show == null ? -1 : level.Children.IndexOf(show);
             if (i >= 0)
             {
-                _list.EnsureVisible(i);
-                if (show.Children.Count == 0) Mark(_list.Items[i]);
+                if (show.Children.Count == 0) Mark(rows[i]);
+                _list.EnsureVisible(rows[i]);
             }
             _keys.Focus();
-            _at.Button.Enabled = level.Parent != null;
-            _filling = false;
         }
 
-        private void Tapped()
+        private void Tapped(Level l)
         {
-            if (_filling) return;
-            Mark(_list.SelectedIndices.Count == 0 ? null : _list.Items[_list.SelectedIndices[0]]);
-            _tapped.Enabled = true;
+            if (l.Children.Count > 0) Open(l, null);
+            else
+            {
+                Mark(_list.TappedRow);
+                _keys.Focus();
+            }
         }
 
-        /// <summary>Shows what would be chosen: an entry, or with null the level itself.</summary>
-        private void Mark(ListViewItem item)
+        /// <summary>Shows the entry that would be chosen.</summary>
+        private void Mark(Row row)
         {
-            if (_marked != null) _marked.BackColor = SystemColors.Window;
-            _marked = item;
-            if (item != null) item.BackColor = Color.LightBlue; // the selection is not visible without the focus
-            _at.Level = item == null ? _level : (Level)item.Tag;
+            _list.Selected = row;
+            _at.Level = (Level)row.Tag;
         }
 
         /// <summary>Takes a scanned location label, and keeps all other typing from doing anything.</summary>
@@ -165,74 +129,68 @@ namespace PartDbScanner
     }
 
     /// <summary>The full path of a level, wrapped and as high as that needs, with a button at its right.</summary>
-    public sealed class LevelRow : Panel
+    public sealed class LevelRow : Card
     {
-        public readonly Button Button = new Button();
+        public readonly TapButton Button;
         public readonly string None;
-        private readonly Label _path = new Label();
-        private readonly int _minHeight;
+        private readonly string _caption;
         private Level _level;
+        private string _note = "";
+        private bool _brief;
 
-        public LevelRow(string none, string button, int minHeight)
+        public LevelRow(string caption, string none, string button, int minHeight) : base(minHeight, 2)
         {
+            _caption = caption;
             None = none;
-            _minHeight = Ui.Px(this, minHeight);
-            Dock = DockStyle.Top;
-            Button.Text = button;
-            Button.Dock = DockStyle.Right;
-            Button.Width = Ui.Px(this, 56);
-            _path.Dock = DockStyle.Fill;
-            _path.Font = new Font("Tahoma", 9F, FontStyle.Bold);
-            Controls.Add(_path);
+            Button = new TapButton(button, Ui.Pale, Ui.Blue);
+            Reserved = Ui.Px(this, 70);
             Controls.Add(Button);
+            PlaceButton();
         }
 
         public Level Level
         {
             get { return _level; }
-            set { _level = value; Say("", false); }
+            set { _level = value; Note(""); }
         }
 
         /// <summary>Adds an error below the path, until the level is set again.</summary>
-        public void Note(string error) { Say("\n" + error, true); }
-
-        private void Say(string note, bool error)
+        public void Note(string error)
         {
-            _path.ForeColor = error ? Color.Firebrick : SystemColors.WindowText;
-            _path.Text = (_level.Parent == null ? None : _level.Path) + note;
+            _note = error;
+            Write();
+        }
+
+        /// <param name="shrink">how many points smaller the letters may get</param>
+        /// <param name="brief">whether to leave out the levels above</param>
+        public void Fit(int shrink, bool brief)
+        {
+            Shrink = shrink;
+            _brief = brief;
+            Write();
+        }
+
+        private void Write()
+        {
+            string way, end;
+            Ui.SplitPath(_level.Parent == null ? None : _level.Path, out way, out end);
+            Clear(Tone.Info);
+            Add(way.Length > 0 && !_brief ? _caption + ": " + way + PartDbScanner.Level.Arrow : _caption, 9, false);
+            Add(end, 12, true);
+            if (_note.Length > 0) AddNote(_note);
             Fit();
         }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            Fit();
+            if (Button != null) PlaceButton();
         }
 
-        private void Fit()
+        private void PlaceButton()
         {
-            int width = ClientSize.Width - Button.Width - Ui.Px(this, 6);
-            float height = 0;
-            using (Graphics g = CreateGraphics())
-            {
-                float line = g.MeasureString("Xg", _path.Font).Height;
-                foreach (string part in _path.Text.Split('\n'))
-                {
-                    height += line;
-                    string row = "";
-                    foreach (string word in part.Split(' '))
-                    {
-                        if (row.Length > 0 && g.MeasureString(row + word, _path.Font).Width > width)
-                        {
-                            height += line;
-                            row = "";
-                        }
-                        row += word + " ";
-                    }
-                }
-            }
-            int h = Math.Max(_minHeight, (int)height + Ui.Px(this, 2));
-            if (Height != h) Height = h;
+            int gap = Ui.Px(this, 5);
+            Button.Bounds = new Rectangle(ClientSize.Width - Reserved + gap, gap, Reserved - 2 * gap, ClientSize.Height - 2 * gap);
         }
     }
 }
