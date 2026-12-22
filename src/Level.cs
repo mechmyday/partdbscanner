@@ -8,7 +8,7 @@ namespace PartDbScanner
     /// </summary>
     public sealed class Level
     {
-        private const string Arrow = " \u2192 ";
+        public const string Arrow = " \u2192 ";
 
         public string Name = "";
         public Level Parent; // null at the top

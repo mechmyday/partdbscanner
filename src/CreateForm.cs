@@ -11,10 +11,11 @@ namespace PartDbScanner
     /// </summary>
     public sealed class CreateForm : Form
     {
-        private readonly LevelRow _category = new LevelRow("(choose a category)", "Choose", 32);
-        private readonly LevelRow _location = new LevelRow("(no location)", "Choose", 32);
+        private readonly LevelRow _category = new LevelRow("Category", "(choose a category)", "Choose", 46);
+        private readonly LevelRow _location = new LevelRow("Location", "(no location)", "Choose", 46);
         private readonly TextBox _amount = new TextBox();
-        private readonly Label _hint = new Label();
+        private readonly Card _hint = new Card(0, 2), _name = new Card(28, 4);
+        private readonly Panel _middle = new Panel();
         private readonly Barcode _label;
         private readonly Level _locations;
         private readonly Dictionary<int, string> _refusedLocations;
@@ -43,20 +44,24 @@ namespace PartDbScanner
             _amount.KeyPress += new KeyPressEventHandler(OnAmountKey);
             if (label.Quantity.HasValue) _amount.Text = Barcode.Format(label.Quantity.Value);
 
-            Label name = Caption(NewPart.NameFor(label), 24);
-            name.Font = new Font("Tahoma", 10F, FontStyle.Bold);
+            _name.Clear(Tone.Title);
+            _name.Add(NewPart.NameFor(label), 13, true);
             _hint.Dock = DockStyle.Fill;
+            _middle.BackColor = Ui.Page;
+            _middle.Dock = DockStyle.Top;
+            Field amount = new Field(_amount, "Amount, or scan a location label here", 13);
+            _middle.Controls.Add(amount);
+            int gap = Ui.Px(this, 5);
+            _middle.Height = amount.Height + 2 * gap;
+            _middle.Resize += delegate { amount.Width = _middle.ClientSize.Width - 2 * gap; };
+            amount.Bounds = new Rectangle(gap, gap, _middle.ClientSize.Width - 2 * gap, amount.Height);
 
             // Docked controls stack in reverse order of adding
             Controls.Add(_hint);
-            Controls.Add(_amount);
-            Controls.Add(Caption("Amount, or scan a location label here:", 20));
+            Controls.Add(_middle);
             Controls.Add(_location);
-            Controls.Add(Caption("Location:", 20));
             Controls.Add(_category);
-            Controls.Add(Caption("Category:", 20));
-            Controls.Add(name);
-            _amount.Dock = DockStyle.Top;
+            Controls.Add(_name);
 
             MainMenu menu = new MainMenu();
             MenuItem create = new MenuItem();
@@ -70,7 +75,8 @@ namespace PartDbScanner
             Menu = menu;
             Hint("Tap Create at the bottom to save.", false);
             if (refused != null) Restore(refused);
-            Load += delegate { FocusOnAmount(); Log.Memory("Create part: shown"); };
+            Resize += delegate { MakeRoom(); };
+            Load += delegate { MakeRoom(); FocusOnAmount(); Log.Memory("Create part: shown"); };
         }
 
         private void Restore(PartRefusedException refused)
@@ -82,15 +88,6 @@ namespace PartDbScanner
             if (refused.Category.Length > 0) _category.Note(refused.Category);
             if (refused.Location.Length > 0) _location.Note(refused.Location);
             Hint(refused.Message, true);
-        }
-
-        private Label Caption(string text, int height)
-        {
-            Label l = new Label();
-            l.Text = text;
-            l.Dock = DockStyle.Top;
-            l.Height = Ui.Px(this, height);
-            return l;
         }
 
         private void Pick(string title, LevelRow row, bool scan)
@@ -123,8 +120,22 @@ namespace PartDbScanner
 
         private void Hint(string text, bool error)
         {
-            _hint.ForeColor = error ? Color.Firebrick : SystemColors.WindowText;
-            _hint.Text = text;
+            _hint.Clear(error ? Tone.Bad : Tone.Info);
+            _hint.Add(text, 10, error);
+            MakeRoom();
+        }
+
+        /// <summary>Makes the letters smaller, and at last leaves out the levels above, if long names would push the hint off the screen.</summary>
+        private void MakeRoom()
+        {
+            for (int i = 1; i <= 5; i++)
+            {
+                int smaller = Math.Min(i, 4);
+                _category.Fit(smaller, i == 5);
+                _location.Fit(smaller, i == 5);
+                if (_name.Height + _category.Height + _location.Height + _middle.Height + _hint.Needed(smaller) <= ClientSize.Height) break;
+            }
+            _hint.Fit();
         }
 
         private void OnAmountKey(object sender, KeyPressEventArgs e)
