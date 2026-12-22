@@ -10,6 +10,9 @@ namespace PartDbScanner
     /// </summary>
     public sealed class PickForm : Form
     {
+        /// <summary>Said of a scanned location. The lists can be a day old, so it may just be new.</summary>
+        public const string NotListed = "Location not in the list. If it is new: main screen, Menu > Refresh lists.";
+
         private readonly LevelRow _at;
         private readonly ListView _list = new ListView();
         private readonly TextBox _keys = new TextBox(); // out of sight, holds the focus so that scans do not reach the list
@@ -151,7 +154,7 @@ namespace PartDbScanner
             Level l = _at.Level;
             while (l.Parent != null) l = l.Parent;
             l = l.Find(b.Id);
-            if (l != null) GoTo(l); else _at.Note("This location is not in Part-DB.");
+            if (l != null) GoTo(l); else _at.Note(NotListed);
         }
 
         private void Choose()
