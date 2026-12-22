@@ -115,6 +115,24 @@ BouncyCastle is compiled into `PartDbScanner.exe`, so there is no DLL to install
 `lib\bouncycastle-src.zip` is the official 1.9.0 source with the small patches in
 `lib\build-bc.ps1`. Its license is in `lib\BouncyCastle-License.html`.
 
+## Copy to the Dolphin over USB
+
+With the Dolphin connected in Windows Mobile Device Center (WMDC), close the app on it, then:
+
+    powershell -ExecutionPolicy Bypass -File deploy.ps1
+
+It builds, tests, copies the program and `roots.pem` to `\My Documents`, and reads them back
+to check. `settings.txt` on the device is left alone. Options: `-NoBuild`, `-Folder "\Storage Card"`,
+and `-GetLog`, which only fetches the log to `bin\device-log.txt`.
+
+WMDC is no longer offered by Microsoft. On Windows 11 it worked like this:
+
+1. Get `drvupdate-amd64.exe` from a hardware vendor's site. Check that it is signed by Microsoft
+   (SHA1 `9CD5409D3ECF569B61BEAC788215FF3711C0F6FC`), then run it.
+2. Set the services `RapiMgr` and `WcesComm` to log on as Local System, and set the DWORD
+   `SvcHostSplitDisable` = 1 under each one's key in `HKLM\SYSTEM\CurrentControlSet\Services`.
+3. Restart the PC and plug the Dolphin in again. Choose "Connect without setting up your device".
+
 ## Status
 
-Tested on a PC only, not yet working on a Dolphin or tried against a real Part-DB server.
+Runs on a Dolphin 99EX and looks up parts on a real Part-DB server. Stock changes are tested only against the fake server so far.

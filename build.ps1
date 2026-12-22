@@ -33,6 +33,9 @@ if ($LASTEXITCODE) { throw 'Fake server build failed' }
 New-Item -ItemType Directory -Force "$PSScriptRoot\tools\out" | Out-Null
 & $csc4 /nologo /target:winexe /optimize "/out:$PSScriptRoot\tools\out\SetupCode.exe" "$PSScriptRoot\tools\SetupCode.cs" "$PSScriptRoot\tools\QrCode.cs"
 if ($LASTEXITCODE) { throw 'SetupCode build failed' }
+# For the PC: copies files over USB, used by deploy.ps1
+& $csc4 /nologo /platform:x64 /optimize "/out:$PSScriptRoot\tools\out\Deploy.exe" "$PSScriptRoot\tools\Deploy.cs"
+if ($LASTEXITCODE) { throw 'Deploy build failed' }
 
 $certs = "$test\certs"
 New-Item -ItemType Directory -Force $certs | Out-Null

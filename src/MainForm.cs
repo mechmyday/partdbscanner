@@ -16,6 +16,8 @@ namespace PartDbScanner
         private delegate void Done(object result);
 
         private readonly TextBox _scan = new TextBox();
+        private readonly Panel _top = new Panel();
+        private readonly Button _clear = new Button();
         private readonly Label _status = new Label();
         private readonly ListView _list = new ListView();
         private readonly Panel _bottom = new Panel();
@@ -47,8 +49,17 @@ namespace PartDbScanner
             _status.Height = Ui.Px(this, 46);
             _status.Font = new Font("Tahoma", 10F, FontStyle.Bold);
 
-            _scan.Dock = DockStyle.Top;
+            // The scan line, with X at its end to clear it
+            _top.Dock = DockStyle.Top;
+            _top.Height = _scan.Height;
+            _scan.Dock = DockStyle.Fill;
             _scan.KeyPress += new KeyPressEventHandler(OnScanKey);
+            _clear.Text = "X";
+            _clear.Dock = DockStyle.Right;
+            _clear.Width = Ui.Px(this, 24);
+            _clear.Click += delegate { _scan.Text = ""; FocusOn(_scan); };
+            _top.Controls.Add(_scan);
+            _top.Controls.Add(_clear);
 
             _bottom.Dock = DockStyle.Bottom;
             _bottom.Height = Ui.Px(this, 38);
@@ -62,7 +73,7 @@ namespace PartDbScanner
             Controls.Add(_list);
             Controls.Add(_bottom);
             Controls.Add(_status);
-            Controls.Add(_scan);
+            Controls.Add(_top);
 
             MainMenu main = new MainMenu();
             _find.Text = "Find";
@@ -385,7 +396,7 @@ namespace PartDbScanner
         private void SetBusy(bool busy)
         {
             _busy = busy;
-            _scan.Enabled = _amount.Enabled = _list.Enabled = _find.Enabled = _menu.Enabled = !busy;
+            _scan.Enabled = _clear.Enabled = _amount.Enabled = _list.Enabled =_find.Enabled = _menu.Enabled = !busy;
             foreach (Button b in _buttons) b.Enabled = !busy;
         }
     }
