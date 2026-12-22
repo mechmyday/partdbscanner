@@ -8,6 +8,7 @@ namespace PartDbScanner
     /// <summary>
     /// Chooses a category or location one level at a time. A tap opens a level or marks an entry
     /// that has none below it. The top line always shows what the Choose menu would take.
+    /// Up and Down mark an entry too, Right opens it, Left goes back, and Enter opens or chooses it.
     /// </summary>
     public sealed class PickForm : Form
     {
@@ -20,6 +21,7 @@ namespace PartDbScanner
         private readonly bool _scan;
         private Level _level; // the one whose children are listed
         private string _typed = "";
+        private bool _byKeys; // the arrows marked an entry, so Enter may take it
 
         public Level Chosen { get { return _at.Level; } }
 
@@ -38,6 +40,7 @@ namespace PartDbScanner
 
             _keys.Bounds = new Rectangle(-100, 0, 50, 20);
             _keys.KeyPress += new KeyPressEventHandler(OnKey);
+            _keys.KeyDown += new KeyEventHandler(OnArrow);
 
             Controls.Add(_keys); // first, so that it starts with the focus
             Controls.Add(_list);
@@ -69,6 +72,7 @@ namespace PartDbScanner
         private void Open(Level level, Level show)
         {
             _level = level;
+            _byKeys = false;
             _at.Level = level;
             _at.Button.Enabled = level.Parent != null;
             List<Row> rows = new List<Row>();
@@ -103,8 +107,40 @@ namespace PartDbScanner
         /// <summary>Shows the entry that would be chosen.</summary>
         private void Mark(Row row)
         {
+            _byKeys = false;
             _list.Selected = row;
             _at.Level = (Level)row.Tag;
+        }
+
+        private void MarkByKey(Row row)
+        {
+            if (row == null) return;
+            Mark(row);
+            _list.EnsureVisible(row);
+            _byKeys = true;
+        }
+
+        private void OnArrow(object sender, KeyEventArgs e)
+        {
+            Row row = _list.Selected;
+            switch (e.KeyCode)
+            {
+                case Keys.Up:
+                case Keys.Down:
+                    MarkByKey(_list.Next(e.KeyCode));
+                    break;
+                case Keys.Right:
+                    if (row != null && row.Opens) Open((Level)row.Tag, null);
+                    break;
+                case Keys.Left:
+                    if (_level.Parent == null) break;
+                    Level from = _level;
+                    Open(from.Parent, from);
+                    MarkByKey(_list.Rows[_level.Children.IndexOf(from)]);
+                    break;
+                default: return;
+            }
+            e.Handled = true;
         }
 
         /// <summary>Takes a scanned location label, and keeps all other typing from doing anything.</summary>
@@ -112,6 +148,12 @@ namespace PartDbScanner
         {
             e.Handled = true;
             if (e.KeyChar != '\r') { _typed += e.KeyChar; return; }
+            if (_typed.Length == 0) // not the end of a scan
+            {
+                if (!_byKeys) return;
+                if (_list.Selected.Opens) Open((Level)_list.Selected.Tag, null); else Choose();
+                return;
+            }
             Barcode b = Barcode.Parse(_typed);
             _typed = "";
             if (!_scan || b.Kind != BarcodeKind.Location) return;

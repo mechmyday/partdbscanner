@@ -114,6 +114,9 @@ choose or scan another one and tap **Create** again.
 Categories and locations are chosen one level at a time: tap an entry to open or mark it, **Up** to go back.
 **Choose** takes the path shown at the top, so a level can be chosen as well as opened.
 
+The arrow keys work too. Up and Down move through lots, entries, or the fields of Create part; Enter or Right
+opens what is marked, Left goes back, and Enter chooses an entry with none below it. Nothing is saved by a key.
+
 The lists of categories and locations are kept on the Dolphin for a day (see
 [What is kept](#what-is-kept-on-the-dolphin)). If a new one is missing, choose **Menu > Refresh lists**.
 

@@ -43,7 +43,9 @@ namespace PartDbScanner
         {
             Text = "Part-DB";
 
-            _list.Tapped += delegate { Tapped(); };
+            _list.Tapped += delegate { Choose(_list.TappedRow); };
+            _scan.KeyDown += new KeyEventHandler(OnArrow);
+            _amount.KeyDown += new KeyEventHandler(OnArrow);
 
             // The scan line, with X at its end to clear it
             _top.BackColor = Ui.Ink;
@@ -285,10 +287,21 @@ namespace PartDbScanner
             return _list.Selected == null ? null : (StockRow)_list.Selected.Tag;
         }
 
-        private void Tapped()
+        /// <summary>Up and Down choose a lot from either field.</summary>
+        private void OnArrow(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode != Keys.Up && e.KeyCode != Keys.Down) return;
+            e.Handled = true;
+            Row row = _list.Next(e.KeyCode);
+            if (_busy || row == null) return;
+            Choose(row);
+            _list.EnsureVisible(row);
+        }
+
+        private void Choose(Row chosen)
         {
             if (_busy) return;
-            _list.Selected = _list.TappedRow;
+            _list.Selected = chosen;
             StockRow row = Selected();
             ShowStock("", row.PartName, row, "Qty ", Tone.Info);
             FocusOn(_amount);

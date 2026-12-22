@@ -20,6 +20,7 @@ namespace PartDbScanner
         private readonly Level _locations;
         private readonly Dictionary<int, string> _refusedLocations;
         private string _goodAmount = "";
+        private LevelRow _marked; // the arrow keys point at it; null for the amount
 
         /// <summary>Set when the form was closed with Create.</summary>
         public NewPart Result;
@@ -36,12 +37,13 @@ namespace PartDbScanner
             ControlBox = false; // Windows Mobile's OK in the corner would close it as OK, without Create()
             _category.Level = Level.Tree(categories);
             _category.Level = _category.Level.Find(categoryId) ?? _category.Level;
-            _category.Button.Click += delegate { Pick("Choose category", _category, false); };
+            _category.Button.Click += delegate { Pick(_category); };
             _locations = Level.Tree(locations);
             _location.Level = _locations;
-            _location.Button.Click += delegate { Pick("Choose location", _location, true); };
+            _location.Button.Click += delegate { Pick(_location); };
             _amount.TextChanged += delegate { decimal d; if (Barcode.TryAmount(_amount.Text, out d)) _goodAmount = _amount.Text; };
             _amount.KeyPress += new KeyPressEventHandler(OnAmountKey);
+            _amount.KeyDown += new KeyEventHandler(OnArrow);
             if (label.Quantity.HasValue) _amount.Text = Barcode.Format(label.Quantity.Value);
 
             _name.Clear(Tone.Title);
@@ -90,14 +92,16 @@ namespace PartDbScanner
             Hint(refused.Message, true);
         }
 
-        private void Pick(string title, LevelRow row, bool scan)
+        private void Pick(LevelRow row)
         {
-            using (PickForm f = new PickForm(title, row.Level, row.None, scan))
+            bool location = row == _location;
+            Point(null);
+            using (PickForm f = new PickForm(location ? "Choose location" : "Choose category", row.Level, row.None, location))
             {
                 if (f.ShowDialog() == DialogResult.OK)
                 {
                     row.Level = f.Chosen;
-                    if (row == _location) Remind();
+                    if (location) Remind();
                     Hint("Tap Create at the bottom to save.", false);
                 }
             }
@@ -138,10 +142,28 @@ namespace PartDbScanner
             _hint.Fit();
         }
 
+        private void Point(LevelRow row)
+        {
+            _marked = row;
+            _category.Button.Marked = row == _category;
+            _location.Button.Marked = row == _location;
+        }
+
+        /// <summary>Up and Down move between category, location and amount. The amount keeps the focus, for scans.</summary>
+        private void OnArrow(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Up) Point(_marked == null ? _location : _category);
+            else if (e.KeyCode == Keys.Down) Point(_marked == _category ? _location : null);
+            else if (e.KeyCode == Keys.Right && _marked != null) Pick(_marked);
+            else return;
+            e.Handled = true;
+        }
+
         private void OnAmountKey(object sender, KeyPressEventArgs e)
         {
-            if (e.KeyChar != '\r') return;
+            if (e.KeyChar != '\r') { Point(null); return; } // typing, or a scan, is for the amount
             e.Handled = true;
+            if (_marked != null) { Pick(_marked); return; }
             Entered(_amount.Text);
         }
 

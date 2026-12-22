@@ -165,7 +165,7 @@ namespace PartDbScanner
     public sealed class TapButton : Painted
     {
         private readonly Color _back, _ink;
-        private bool _down, _pressed;
+        private bool _down, _pressed, _marked;
 
         public TapButton(string text, Color back, Color ink)
         {
@@ -177,11 +177,17 @@ namespace PartDbScanner
         protected override void Draw(Graphics g)
         {
             Ui.Fill(g, Parent.BackColor, 0, 0, ClientSize.Width, ClientSize.Height);
-            Color back = !Enabled ? Ui.Line : _pressed ? Ui.Ink : _back;
+            Color back = !Enabled ? Ui.Line : _pressed ? Ui.Ink : _marked ? Ui.Blue : _back;
             Ui.Tile(g, back, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height), Ui.Px(this, 4));
             Font f = Ui.Font(Ui.Width(Text, Ui.Font(11, true)) > ClientSize.Width - Ui.Px(this, 2) ? 10 : 11, true);
-            Ui.Write(g, Text, f, !Enabled ? Ui.Muted : _pressed ? Color.White : _ink,
+            Ui.Write(g, Text, f, !Enabled ? Ui.Muted : _pressed || _marked ? Color.White : _ink,
                 (ClientSize.Width - Ui.Width(Text, f)) / 2, (ClientSize.Height - Ui.Height(f)) / 2);
+        }
+
+        /// <summary>Shown in a strong colour while the arrow keys point at it.</summary>
+        public bool Marked
+        {
+            set { _marked = value; Invalidate(); }
         }
 
         private void Press(bool pressed)
@@ -483,6 +489,16 @@ namespace PartDbScanner
         public IList<Row> Rows { get { return _rows; } }
 
         public void Clear() { Show(new List<Row>()); }
+
+        /// <summary>The row that an arrow key leads to, or null if there is none.</summary>
+        public Row Next(Keys arrow)
+        {
+            if (_rows.Count == 0) return null;
+            int i = _rows.IndexOf(_selected);
+            if (i < 0) i = arrow == Keys.Down ? 0 : _rows.Count - 1;
+            else i = Math.Max(0, Math.Min(_rows.Count - 1, i + (arrow == Keys.Down ? 1 : -1)));
+            return _rows[i];
+        }
 
         public void Show(List<Row> rows)
         {
